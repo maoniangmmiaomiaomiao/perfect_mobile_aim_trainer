@@ -367,6 +367,7 @@ const List<String> kScenarios = [
   'REFLEX 360',
   'WIGGLE',
   'DYNAMIC',
+  'STRAFE',
 ];
 
 const List<String> kScenarioDesc = [
@@ -384,6 +385,8 @@ const List<String> kScenarioDesc = [
       'micro-movements with constant direction changes. Precision tracking.',
   'Click small cubes drifting around the far wall in 2D. Moving-target '
       'clicking — read the path and tap.',
+  'Duel a strafing bot while moving yourself. Walk the ring with the left '
+      'stick to hold your angle — positional tracking.',
 ];
 
 // ---------------------------------------------------------------------------
@@ -453,6 +456,22 @@ const List<TuneParam> kTuneParams = [
   TuneParam(6, 'dc_accel', 'ACCELERATION', 0.5, 15.0, 4.0),
   TuneParam(6, 'dc_chmin', 'CHANGE MIN (S)', 0.1, 3.0, 0.6),
   TuneParam(6, 'dc_chrange', 'CHANGE SPREAD (S)', 0.0, 3.0, 0.9),
+  // STRAFE — REACTIVE's orbiting pill, but the player moves too. The bot keys
+  // deliberately mirror the re_* names so _bp() can resolve either set from
+  // one implementation; the mv_p* keys are the player's own movement.
+  TuneParam(7, 'mv_pspeed', 'PLAYER SPEED', 1.0, 10.0, 5.0),
+  TuneParam(7, 'mv_paccel', 'PLAYER ACCEL', 1.0, 20.0, 9.0),
+  TuneParam(7, 'mv_bound', 'MOVE RADIUS', 1.0, 8.0, 4.0),
+  TuneParam(7, 'mv_strafe', 'BOT STRAFE SPEED', 1.0, 12.0, 8.6),
+  TuneParam(7, 'mv_depth', 'BOT DEPTH SPEED', 0.0, 8.0, 5.0),
+  TuneParam(7, 'mv_chmin', 'CHANGE MIN (S)', 0.05, 1.5, 0.22),
+  TuneParam(7, 'mv_chrange', 'CHANGE SPREAD (S)', 0.0, 2.0, 0.35),
+  TuneParam(7, 'mv_accel', 'BOT ACCELERATION', 1.0, 15.0, 6.9),
+  TuneParam(7, 'mv_size', 'TARGET RADIUS', 0.1, 0.6, 0.4),
+  TuneParam(7, 'mv_height', 'TARGET HEIGHT', 0.4, 2.5, 1.25),
+  TuneParam(7, 'mv_room', 'ROOM SIZE', 6.0, 24.0, 14.0),
+  TuneParam(7, 'mv_distmin', 'MIN DISTANCE (≥ BOUND)', 2.0, 14.0, 5.0),
+  TuneParam(7, 'mv_distmax', 'MAX DISTANCE', 2.0, 18.0, 9.0),
 ];
 
 final Map<String, double> kTuneDefaults = {
@@ -507,6 +526,10 @@ class AppSettings {
   double fireY = -1;
   double fireScale = 1.0;
   double fireOpacity = 1.0;
+  double stickX = -1; // normalized 0..1 center of the movement stick
+  double stickY = -1;
+  double stickScale = 1.0;
+  double stickOpacity = 1.0;
 
   bool showFps = false;
   double volume = 1.0; // master SFX volume, 0..1
@@ -539,6 +562,10 @@ class AppSettings {
     fireY = prefs.getDouble('fire_y') ?? -1;
     fireScale = prefs.getDouble('fire_scale') ?? 1.0;
     fireOpacity = prefs.getDouble('fire_opacity') ?? 1.0;
+    stickX = prefs.getDouble('stick_x') ?? -1;
+    stickY = prefs.getDouble('stick_y') ?? -1;
+    stickScale = prefs.getDouble('stick_scale') ?? 1.0;
+    stickOpacity = prefs.getDouble('stick_opacity') ?? 1.0;
     showFps = prefs.getBool('show_fps') ?? false;
     volume = prefs.getDouble('volume') ?? 1.0;
     fpsLimit = prefs.getInt('fps_limit') ?? 0;
@@ -566,6 +593,10 @@ class AppSettings {
     await prefs.setDouble('fire_y', fireY);
     await prefs.setDouble('fire_scale', fireScale);
     await prefs.setDouble('fire_opacity', fireOpacity);
+    await prefs.setDouble('stick_x', stickX);
+    await prefs.setDouble('stick_y', stickY);
+    await prefs.setDouble('stick_scale', stickScale);
+    await prefs.setDouble('stick_opacity', stickOpacity);
     await prefs.setBool('show_fps', showFps);
     await prefs.setDouble('volume', volume);
     await prefs.setInt('fps_limit', fpsLimit);
@@ -647,13 +678,45 @@ void drawFireButton(Canvas canvas, Offset c, double r, double op) {
   );
 }
 
+/// Movement stick: outer ring for the travel area, filled thumb at the current
+/// input. Same deliberately colorless gray language as the fire button.
+void drawMoveStick(Canvas canvas, Offset base, Offset thumb, double r,
+    double op) {
+  final Paint face = Paint()
+    ..color = const Color(0xFF54595F).withValues(alpha: 0.22 * op);
+  final Paint ring = Paint()
+    ..color = const Color(0xFF9AA0A6).withValues(alpha: 0.75 * op)
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 2;
+  final Paint knob = Paint()
+    ..color = const Color(0xFFC2C7CD).withValues(alpha: 0.85 * op);
+  final Paint knobRing = Paint()
+    ..color = const Color(0xFF54595F).withValues(alpha: 0.9 * op)
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.5;
+  canvas.drawCircle(base, r, face);
+  canvas.drawCircle(base, r, ring);
+  final double kr = r * 0.42;
+  canvas.drawCircle(thumb, kr, knob);
+  canvas.drawCircle(thumb, kr, knobRing);
+}
+
 // Per-scenario score multiplier, indexed by scenario. Tracking modes
 // (full-auto) are scaled so a Celestial-tier run (~60% uptime, full round)
 // lands on the same ~400 as a Celestial CUBES run. BARDPILL is a click mode
 // like CUBES, so it shares the 1.0 ladder. REFLEX 360 is full-auto tracking
 // like FLOAT/REACTIVE, so it shares the 1.43 scale. WIGGLE is also full-auto
 // tracking → 1.43. DYNAMIC is a click mode like CUBES → 1.0. See kRanks.
-const List<double> kScoreScale = [1.0, 1.43, 1.43, 1.0, 1.43, 1.43, 1.0];
+const List<double> kScoreScale = [
+  1.0,
+  1.43,
+  1.43,
+  1.0,
+  1.43,
+  1.43,
+  1.0,
+  1.43, // STRAFE: full-auto tracking like REACTIVE
+];
 
 class RoundStats {
   int hits = 0;
@@ -1144,9 +1207,31 @@ class GameEngine extends ChangeNotifier {
         5 => tv('wg_size'),
         _ => tv('fl_size'),
       };
-  double get pillR => tv('re_size');
-  double get pillHalfH => tv('re_height');
+  /// STRAFE reuses REACTIVE's bot wholesale but reads its own tuning group,
+  /// so every bot parameter is resolved through this prefix.
+  String get _botPrefix => scenario == 7 ? 'mv' : 're';
+  double _bp(String name) => tv('${_botPrefix}_$name');
+
+  double get pillR => _bp('size');
+  double get pillHalfH => _bp('height');
   double get pillYC => kRoomFloor + pillHalfH + pillR;
+
+  /// True while the player can walk around (STRAFE only).
+  bool get hasMovement => scenario == 7;
+
+  /// Radius of the circular floor area the player is confined to.
+  double get moveBound => tv('mv_bound');
+
+  /// The bot's closest legal approach. In STRAFE the player can reach anywhere
+  /// inside moveBound, so the bot is pushed out past that ring by its own
+  /// radius plus a little clearance — that is what makes contact impossible.
+  double get botMinDist {
+    final double lo = math.min(_bp('distmin'), _bp('distmax'));
+    return hasMovement ? math.max(lo, moveBound + pillR + 0.25) : lo;
+  }
+
+  double get botMaxDist =>
+      math.max(math.max(_bp('distmin'), _bp('distmax')), botMinDist);
   // Static-target modes keep a fixed number of targets on the wall.
   int get _targetCount => switch (scenario) {
         3 => kBardCount,
@@ -1166,7 +1251,9 @@ class GameEngine extends ChangeNotifier {
   /// Copy tuning from settings and (re)build geometry. Call at round start.
   void applyTuning(Map<String, double> t) {
     tune = t;
-    final double w = tv('re_room');
+    // Keep the room comfortably outside the bot's furthest push so it can
+    // never clip a wall.
+    final double w = math.max(_bp('room'), botMaxDist + 2);
     reactiveWalls = buildWalls(w, -w, w);
     reactiveRoom = buildRoom(w, -w, w);
     reactiveFloor = buildFloorGrid(w, -w, w, 2);
@@ -1176,7 +1263,7 @@ class GameEngine extends ChangeNotifier {
     sDist = scenario == 4
         ? (tv('rx_distmin') + tv('rx_distmax')) / 2
         : (tv('fl_distmin') + tv('fl_distmax')) / 2;
-    rDist = (tv('re_distmin') + tv('re_distmax')) / 2;
+    rDist = ((botMinDist + botMaxDist) / 2).clamp(botMinDist, botMaxDist);
   }
 
   // FLOAT 360 state: one sphere wandering around the player in spherical
@@ -1217,12 +1304,42 @@ class GameEngine extends ChangeNotifier {
   double fireYNorm = -1;
   double fireScale = 1.0;
   double fireOpacity = 1.0;
+  // Movement stick (STRAFE only), same convention as the fire button.
+  double stickXNorm = -1;
+  double stickYNorm = -1;
+  double stickScale = 1.0;
+  double stickOpacity = 1.0;
+  // Where the thumb went down: the stick floats to meet it, and the base is
+  // drawn there while held. Null when idle.
+  Offset? stickActiveBase;
 
-  // First-person camera at the origin, starting square at the target wall.
+  // First-person camera, starting square at the target wall.
   double yaw = 0;
   double pitch = 0;
   double sensitivity = 1.0;
   double fov = 50; // degrees
+
+  // Eye position. Stays at the origin for every scenario except STRAFE, which
+  // lets the player walk around — see _updateMovement.
+  double camX = 0, camY = 0, camZ = 0;
+
+  // STRAFE player movement. Velocity is world-space (not view-local) so that
+  // turning the camera doesn't drag your momentum around with it; only the
+  // *wish* vector is rotated by yaw.
+  double mvVx = 0, mvVz = 0;
+  Offset moveInput = Offset.zero; // stick vector in screen axes, |v| <= 1
+
+  void setMoveInput(Offset v) {
+    if (!running || paused) return;
+    final double m = v.distance;
+    moveInput = m > 1 ? v / m : v;
+  }
+
+  void stopMoving() {
+    moveInput = Offset.zero;
+    mvVx = 0;
+    mvVz = 0;
+  }
 
   // Transient feedback timer (seconds remaining).
   double hitT = 0; // hit marker after a kill
@@ -1251,6 +1368,21 @@ class GameEngine extends ChangeNotifier {
 
   bool inFireButton(Offset p) => (p - fireCenter).distance <= fireR * 1.25;
 
+  // Movement stick geometry — defaults to the bottom-left corner.
+  double get stickR =>
+      (arena.shortestSide * 0.16 * stickScale).clamp(40.0, 260.0);
+  Offset get stickCenter {
+    if (stickXNorm < 0 || stickYNorm < 0) {
+      return Offset(stickR + 26, arena.height - stickR - 30);
+    }
+    return Offset(
+      (stickXNorm * arena.width).clamp(stickR, arena.width - stickR),
+      (stickYNorm * arena.height).clamp(stickR, arena.height - stickR),
+    );
+  }
+
+  bool inMoveStick(Offset p) => (p - stickCenter).distance <= stickR * 1.4;
+
   // Pause button (top-right corner).
   Rect get pauseRect => Rect.fromLTWH(arena.width - 62, 14, 48, 48);
   bool inPauseButton(Offset p) => pauseRect.inflate(8).contains(p);
@@ -1263,14 +1395,17 @@ class GameEngine extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// World point -> camera space (x right, y up, z forward).
+  /// World point -> camera space (x right, y up, z forward). Translates to the
+  /// eye first, so everything downstream (projection, fog, near-plane clipping)
+  /// follows the camera when it moves.
   (double, double, double) toCamera(double px, double py, double pz) {
+    final double dx = px - camX, dy = py - camY, dz = pz - camZ;
     final double cy = math.cos(yaw), sy = math.sin(yaw);
     final double cp = math.cos(pitch), sp = math.sin(pitch);
-    final double x1 = px * cy - pz * sy;
-    final double z1 = px * sy + pz * cy;
-    final double y2 = py * cp - z1 * sp;
-    final double z2 = py * sp + z1 * cp;
+    final double x1 = dx * cy - dz * sy;
+    final double z1 = dx * sy + dz * cy;
+    final double y2 = dy * cp - z1 * sp;
+    final double z2 = dy * sp + z1 * cp;
     return (x1, y2, z2);
   }
 
@@ -1300,6 +1435,11 @@ class GameEngine extends ChangeNotifier {
       _updateReflex(dt);
     } else if (scenario == 5) {
       _updateWiggle(dt);
+    } else if (scenario == 7) {
+      // Move the player first, then the bot, so the bot's clamp sees this
+      // frame's eye position.
+      _updateMovement(dt);
+      _updateReactive(dt);
     } else if (arena != Size.zero) {
       // CUBES / BARDPILL / DYNAMIC: keep the wall stocked with N targets.
       if (scenario == 6) _moveDynamic(dt);
@@ -1307,9 +1447,14 @@ class GameEngine extends ChangeNotifier {
         targets.add(_spawn());
       }
     }
-    // Tracking modes (FLOAT/REACTIVE/REFLEX/WIGGLE): a held trigger fires
-    // full-auto. Click modes (CUBES/BARDPILL) fire one shot per press.
-    if ((scenario == 1 || scenario == 2 || scenario == 4 || scenario == 5) &&
+    // Tracking modes (FLOAT/REACTIVE/REFLEX/WIGGLE/STRAFE): a held trigger
+    // fires full-auto. Click modes (CUBES/BARDPILL/DYNAMIC) fire one shot
+    // per press.
+    if ((scenario == 1 ||
+            scenario == 2 ||
+            scenario == 4 ||
+            scenario == 5 ||
+            scenario == 7) &&
         firePressed) {
       _autoFireT -= dt;
       if (_autoFireT <= 0) {
@@ -1477,15 +1622,48 @@ class GameEngine extends ChangeNotifier {
     }
   }
 
+  /// STRAFE player movement. Same easing kernel the bots use
+  /// (v += (wish - v) * min(1, dt*accel)), so acceleration, top speed and the
+  /// slide-to-stop on release all read like the rest of the game.
+  void _updateMovement(double dt) {
+    // Stick -> wish velocity in strafe/forward, then rotated into world XZ.
+    // This file's yaw convention: forward = (sin, cos), right = (cos, -sin).
+    final double top = tv('mv_pspeed');
+    final double wishS = moveInput.dx * top;
+    final double wishD = -moveInput.dy * top;
+    final double sy = math.sin(yaw), cy = math.cos(yaw);
+    final double wx = wishD * sy + wishS * cy;
+    final double wz = wishD * cy - wishS * sy;
+    final double k = math.min(1, dt * tv('mv_paccel'));
+    mvVx += (wx - mvVx) * k;
+    mvVz += (wz - mvVz) * k;
+    camX += mvVx * dt;
+    camZ += mvVz * dt;
+    // Confine the player to a circle around spawn. Cancel only the outward
+    // radial velocity so you slide along the ring instead of sticking to it.
+    final double r = moveBound;
+    final double d = math.sqrt(camX * camX + camZ * camZ);
+    if (d > r && d > 1e-9) {
+      final double nx = camX / d, nz = camZ / d;
+      camX = nx * r;
+      camZ = nz * r;
+      final double radial = mvVx * nx + mvVz * nz;
+      if (radial > 0) {
+        mvVx -= radial * nx;
+        mvVz -= radial * nz;
+      }
+    }
+  }
+
   void _updateReactive(double dt) {
     _rRetargetT -= dt;
     if (_rRetargetT <= 0) {
       // Erratic legs: random duration means random strafe distances —
       // short jukes through committed runs. Strafe and depth are picked
       // with identical (uniform, symmetric) probability.
-      _rRetargetT = tv('re_chmin') + _rng.nextDouble() * tv('re_chrange');
-      final double topStrafe = tv('re_strafe'); // linear world units/s
-      final double topDepth = tv('re_depth');
+      _rRetargetT = _bp('chmin') + _rng.nextDouble() * _bp('chrange');
+      final double topStrafe = _bp('strafe'); // linear world units/s
+      final double topDepth = _bp('depth');
       // Strafe legs always commit to full speed — only the direction is
       // random, so the pill never dawdles at low velocity.
       rtS = (_rng.nextBool() ? 1 : -1) * topStrafe;
@@ -1494,13 +1672,13 @@ class GameEngine extends ChangeNotifier {
           topDepth;
     }
     // Snappy easing: hits top speed (and stops) fast.
-    final double k = math.min(1, dt * tv('re_accel'));
+    final double k = math.min(1, dt * _bp('accel'));
     rvS += (rtS - rvS) * k;
     rvD += (rtD - rvD) * k;
     rAz += rvS / rDist * dt; // constant linear strafe speed at any distance
     rDist += rvD * dt;
-    final double dlo = math.min(tv('re_distmin'), tv('re_distmax'));
-    final double dhi = math.max(tv('re_distmin'), tv('re_distmax'));
+    final double dlo = botMinDist;
+    final double dhi = math.max(botMaxDist, dlo);
     if (rDist > dhi) {
       rDist = dhi;
       rtD = -rtD.abs();
@@ -1511,21 +1689,25 @@ class GameEngine extends ChangeNotifier {
   }
 
   /// Ray-capsule test against the pill (vertical capsule at rpX/rpZ).
+  /// Works entirely in eye-relative space, so it stays correct once the
+  /// player can move (STRAFE); with the eye at the origin it is unchanged.
   bool _hitPill(double fx, double fy, double fz) {
     final double dd = fx * fx + fz * fz;
     if (dd < 1e-9) return false; // looking straight up/down
+    final double ax = rpX - camX, az = rpZ - camZ;
     // Closest approach of the ray to the pill's vertical axis, in XZ.
-    final double t = (rpX * fx + rpZ * fz) / dd;
+    final double t = (ax * fx + az * fz) / dd;
     if (t < 0) return false;
-    final double ex = rpX - fx * t, ez = rpZ - fz * t;
+    final double ex = ax - fx * t, ez = az - fz * t;
     if (ex * ex + ez * ez > pillR * pillR) return false;
     final double yAt = fy * t;
-    final double yLo = pillYC - pillHalfH, yHi = pillYC + pillHalfH;
+    final double yLo = pillYC - pillHalfH - camY;
+    final double yHi = pillYC + pillHalfH - camY;
     if (yAt >= yLo && yAt <= yHi) return true;
     // Near an end: test the cap sphere.
     final double cy = yAt < yLo ? yLo : yHi;
-    final double dot = rpX * fx + cy * fy + rpZ * fz;
-    final double d2 = rpX * rpX + cy * cy + rpZ * rpZ - dot * dot;
+    final double dot = ax * fx + cy * fy + az * fz;
+    final double d2 = ax * ax + cy * cy + az * az - dot * dot;
     return dot > 0 && d2 <= pillR * pillR;
   }
 
@@ -1583,7 +1765,7 @@ class GameEngine extends ChangeNotifier {
     started = true;
     _autoFireT = 0.1; // full-auto cadence (10 rounds/s) while held
     HapticFeedback.selectionClick();
-    if (scenario == 2) {
+    if (scenario == 2 || scenario == 7) {
       final double cp2 = math.cos(pitch);
       final bool hit =
           _hitPill(cp2 * math.sin(yaw), math.sin(pitch), cp2 * math.cos(yaw));
@@ -1619,10 +1801,11 @@ class GameEngine extends ChangeNotifier {
       double hitT = double.infinity;
       for (int i = 0; i < targets.length; i++) {
         final TargetCube t = targets[i];
-        final double tc = t.x * fx + t.y * fy + t.z * fz; // dist along ray
+        final double ox = t.x - camX, oy = t.y - camY, oz = t.z - camZ;
+        final double tc = ox * fx + oy * fy + oz * fz; // dist along ray
         if (tc <= kNearPlane) continue;
         final double r = bardRadiusOf(t);
-        final double perp2 = (t.x * t.x + t.y * t.y + t.z * t.z) - tc * tc;
+        final double perp2 = (ox * ox + oy * oy + oz * oz) - tc * tc;
         if (perp2 <= r * r && tc < hitT) {
           hitIdx = i;
           hitT = tc;
@@ -1645,7 +1828,11 @@ class GameEngine extends ChangeNotifier {
       final double h = halfOf(t);
       double tmin = -double.infinity, tmax = double.infinity;
       bool miss = false;
-      for (final (double o, double d) in [(t.x, fx), (t.y, fy), (t.z, fz)]) {
+      for (final (double o, double d) in [
+        (t.x - camX, fx),
+        (t.y - camY, fy),
+        (t.z - camZ, fz)
+      ]) {
         if (d.abs() < 1e-9) {
           if (o - h > 0 || o + h < 0) {
             miss = true;
@@ -1790,6 +1977,7 @@ class _GameScreenState extends State<GameScreen>
 
   int? _lookPointer;
   int? _firePointer;
+  int? _movePointer;
   Offset _lastLook = Offset.zero;
 
   @override
@@ -1806,6 +1994,10 @@ class _GameScreenState extends State<GameScreen>
       ..fireYNorm = widget.settings.fireY
       ..fireScale = widget.settings.fireScale
       ..fireOpacity = widget.settings.fireOpacity
+      ..stickXNorm = widget.settings.stickX
+      ..stickYNorm = widget.settings.stickY
+      ..stickScale = widget.settings.stickScale
+      ..stickOpacity = widget.settings.stickOpacity
       ..onHit = _sfx.hit
       ..onMiss = _sfx.miss;
     _game.stats.scoreScale = kScoreScale[widget.scenario];
@@ -1856,6 +2048,9 @@ class _GameScreenState extends State<GameScreen>
     setState(() {
       _game.paused = v;
       if (v) {
+        _movePointer = null;
+        _game.stickActiveBase = null;
+        _game.stopMoving();
         _ticker.stop();
       } else {
         _prev = Duration.zero;
@@ -1873,6 +2068,13 @@ class _GameScreenState extends State<GameScreen>
       _firePointer = e.pointer;
       _game.firePressed = true;
       _game.shoot();
+    } else if (_game.hasMovement &&
+        _movePointer == null &&
+        _game.inMoveStick(e.localPosition)) {
+      // Claimed before the look fallback, exactly like the fire button.
+      _movePointer = e.pointer;
+      _game.stickActiveBase = e.localPosition;
+      _game.setMoveInput(Offset.zero);
     } else if (_lookPointer == null) {
       _lookPointer = e.pointer;
       _lastLook = e.localPosition;
@@ -1883,6 +2085,9 @@ class _GameScreenState extends State<GameScreen>
     if (e.pointer == _lookPointer) {
       _game.look(e.localPosition - _lastLook);
       _lastLook = e.localPosition;
+    } else if (e.pointer == _movePointer) {
+      final Offset base = _game.stickActiveBase ?? _game.stickCenter;
+      _game.setMoveInput((e.localPosition - base) / _game.stickR);
     }
   }
 
@@ -1891,6 +2096,11 @@ class _GameScreenState extends State<GameScreen>
     if (pointer == _firePointer) {
       _firePointer = null;
       _game.firePressed = false;
+    }
+    if (pointer == _movePointer) {
+      _movePointer = null;
+      _game.stickActiveBase = null;
+      _game.stopMoving();
     }
   }
 
@@ -2099,6 +2309,12 @@ class _GamePainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1;
     _cubeEdge.color = settings.arenaBg;
+    // The movement boundary reads brighter than the floor grid — it is a rule
+    // the player has to feel, not just scenery.
+    _boundPaint
+      ..color = settings.arenaAccent.withValues(alpha: 0.42)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2;
     // Distance-fog endpoints and per-face cube shades, derived from the
     // player's arena/target colors.
     _fogNear = Color.lerp(settings.arenaBg, settings.arenaAccent, 0.22)!;
@@ -2118,21 +2334,29 @@ class _GamePainter extends CustomPainter {
       ..strokeCap = StrokeCap.round;
     _pauseBar.color = settings.arenaAccent;
     // Precompute the active room's wall geometry and per-corner fog colors.
-    // Fog depends only on distance to the eye, and the camera only rotates
-    // (which preserves distance) — so corner colors are constant per round.
+    // Fog depends only on distance to the eye, and in the fixed-camera modes
+    // the camera only rotates (which preserves distance) — so corner colors
+    // are constant per round. STRAFE moves the eye, so it recolors per frame
+    // (_dynamicFog) and skips this table.
     _walls = switch (game.scenario) {
       0 || 3 || 6 => _wallsCubes, // CUBES + BARDPILL + DYNAMIC: far-wall room
-      2 => game.reactiveWalls,
+      2 || 7 => game.reactiveWalls, // REACTIVE + STRAFE: tunable room
       _ => _wallsFloat,
     };
-    _wallCornerColors = [
-      for (final List<(double, double, double)> wall in _walls)
-        [
-          for (final (double x, double y, double z) in wall)
-            _fogColorFor(math.sqrt(x * x + y * y + z * z))
-        ]
-    ];
+    _wallCornerColors = _dynamicFog
+        ? const []
+        : [
+            for (final List<(double, double, double)> wall in _walls)
+              [
+                for (final (double x, double y, double z) in wall)
+                  _fogColorFor(math.sqrt(x * x + y * y + z * z))
+              ]
+          ];
   }
+
+  /// STRAFE moves the eye, so per-corner fog must be recomputed every frame
+  /// instead of read from the per-round table.
+  late final bool _dynamicFog = game.hasMovement;
 
   late final Color _fogNear;
   late final Color _fogFar;
@@ -2205,12 +2429,19 @@ class _GamePainter extends CustomPainter {
     _wallCols.clear();
     for (int wi = 0; wi < _walls.length; wi++) {
       final List<(double, double, double)> wall = _walls[wi];
-      final List<Color> cornerCols = _wallCornerColors[wi];
       final int n = wall.length;
       _camBuf.clear();
       for (final (double x, double y, double z) in wall) {
         _camBuf.add(game.toCamera(x, y, z));
       }
+      // Camera-space length IS the eye distance (rotation preserves length),
+      // so a moving eye can recolor straight from _camBuf.
+      final List<Color> cornerCols = _dynamicFog
+          ? [
+              for (final (double x, double y, double z) in _camBuf)
+                _fogColorFor(math.sqrt(x * x + y * y + z * z))
+            ]
+          : _wallCornerColors[wi];
       // Sutherland-Hodgman clip against z = kNearPlane, carrying colors.
       _clipPos.clear();
       _clipCol.clear();
@@ -2257,6 +2488,7 @@ class _GamePainter extends CustomPainter {
   }
 
   static final Paint _wallPaint = Paint();
+  final Paint _boundPaint = Paint();
 
   // Cube faces: outward normal axis (0=x,1=y,2=z), sign, and the four corner
   // indices (bit layout: x<<2 | y<<1 | z).
@@ -2338,11 +2570,11 @@ class _GamePainter extends CustomPainter {
       pts[i] = Offset(cx + fo * px / pz, cy - fo * py / pz);
     }
     for (final (int axis, double sign, int a, int b, int c, int d) in _faces) {
-      // Visible when the camera (at the origin) is on the normal's side.
+      // Visible when the camera is on the normal's side of the face.
       final double centerOnAxis = switch (axis) {
-        0 => t.x,
-        1 => t.y,
-        _ => t.z,
+        0 => t.x - game.camX,
+        1 => t.y - game.camY,
+        _ => t.z - game.camZ,
       };
       if (sign * centerOnAxis + h >= 0) continue;
       // Fake lighting: face brightness by orientation.
@@ -2356,6 +2588,20 @@ class _GamePainter extends CustomPainter {
           _roundedQuad([pts[a], pts[b], pts[c], pts[d]]);
       canvas.drawPath(face, _cubeFill);
       canvas.drawPath(face, _cubeEdge);
+    }
+  }
+
+  /// STRAFE: the circle on the floor the player cannot walk past, drawn as a
+  /// ring of short world-space segments so it perspective-projects correctly.
+  void _paintBoundRing(Canvas canvas, Size size) {
+    const int seg = 48;
+    final double r = game.moveBound;
+    const double y = kRoomFloor + 0.02; // just above the floor to avoid z-fight
+    for (int i = 0; i < seg; i++) {
+      final double a0 = i * 2 * math.pi / seg;
+      final double a1 = (i + 1) * 2 * math.pi / seg;
+      _worldLine(canvas, size, r * math.cos(a0), y, r * math.sin(a0),
+          r * math.cos(a1), y, r * math.sin(a1), _boundPaint);
     }
   }
 
@@ -2405,9 +2651,10 @@ class _GamePainter extends CustomPainter {
     canvas.drawRect(Offset.zero & size, _bgPaint);
     _paintWalls(canvas, size);
 
-    // REACTIVE: a dim floor grid plus vertical wall lines, so both depth and
-    // the orbiting target's direction changes are readable against fixed refs.
-    if (game.scenario == 2) {
+    // REACTIVE / STRAFE: a dim floor grid plus vertical wall lines, so both
+    // depth and the orbiting target's direction changes are readable against
+    // fixed refs. Under movement they also carry the parallax.
+    if (game.scenario == 2 || game.scenario == 7) {
       for (final (double ax, double ay, double az, double bx, double by,
           double bz) in game.reactiveFloor) {
         _worldLine(canvas, size, ax, ay, az, bx, by, bz, _gridPaint);
@@ -2418,11 +2665,15 @@ class _GamePainter extends CustomPainter {
       }
     }
 
+    // STRAFE: mark the circle the player is confined to, otherwise the limit
+    // is an invisible wall.
+    if (game.hasMovement) _paintBoundRing(canvas, size);
+
     // The room edge lines.
     for (final (double ax, double ay, double az, double bx, double by,
         double bz) in (switch (game.scenario) {
       0 || 3 || 6 => _roomCubes,
-      2 => game.reactiveRoom,
+      2 || 7 => game.reactiveRoom,
       _ => _roomFloat,
     })) {
       _worldLine(canvas, size, ax, ay, az, bx, by, bz, _edgePaint);
@@ -2442,7 +2693,7 @@ class _GamePainter extends CustomPainter {
 
     if (game.scenario == 1 || game.scenario == 4 || game.scenario == 5) {
       _paintSphere(canvas, size);
-    } else if (game.scenario == 2) {
+    } else if (game.scenario == 2 || game.scenario == 7) {
       _paintPill(canvas, size);
     } else {
       // Static targets, far-to-near (they share a wall plane, so
@@ -2493,6 +2744,15 @@ class _GamePainter extends CustomPainter {
 
     _paintPauseButton(canvas);
     _paintFireButton(canvas);
+    if (game.hasMovement) _paintMoveStick(canvas);
+  }
+
+  void _paintMoveStick(Canvas canvas) {
+    final double op = game.stickOpacity.clamp(0.0, 1.0);
+    if (op <= 0.01) return; // fully transparent: invisible but still usable
+    final double r = game.stickR;
+    final Offset base = game.stickActiveBase ?? game.stickCenter;
+    drawMoveStick(canvas, base, base + game.moveInput * r, r, op);
   }
 
   void _paintPauseButton(Canvas canvas) {
@@ -2895,6 +3155,7 @@ class _TuningScreenState extends State<_TuningScreen> {
                       _group('REFLEX 360', 4),
                       _group('WIGGLE', 5),
                       _group('DYNAMIC', 6),
+                      _group('STRAFE', 7),
                       const SizedBox(height: 14),
                       TextButton(
                         onPressed: () {
@@ -3448,6 +3709,15 @@ class _HudEditScreenState extends State<_HudEditScreen> {
           );
     // Keep the button findable in the editor even at zero opacity.
     final double op = math.max(s.fireOpacity, 0.25);
+    final double sr =
+        (size.shortestSide * 0.16 * s.stickScale).clamp(40.0, 260.0);
+    final Offset sc = (s.stickX < 0 || s.stickY < 0)
+        ? Offset(sr + 26, size.height - sr - 30)
+        : Offset(
+            (s.stickX * size.width).clamp(sr, size.width - sr),
+            (s.stickY * size.height).clamp(sr, size.height - sr),
+          );
+    final double sop = math.max(s.stickOpacity, 0.25);
 
     return Stack(
       fit: StackFit.expand,
@@ -3473,6 +3743,25 @@ class _HudEditScreenState extends State<_HudEditScreen> {
             ),
           ),
         ),
+        // The draggable movement stick (STRAFE).
+        Positioned(
+          left: sc.dx - sr,
+          top: sc.dy - sr,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onPanUpdate: (d) {
+              setState(() {
+                s.stickX = ((sc.dx + d.delta.dx) / size.width).clamp(0.0, 1.0);
+                s.stickY = ((sc.dy + d.delta.dy) / size.height).clamp(0.0, 1.0);
+              });
+            },
+            onPanEnd: (_) => widget.onChanged(),
+            child: CustomPaint(
+              size: Size.square(sr * 2),
+              painter: _StickPreviewPainter(sop),
+            ),
+          ),
+        ),
         // Control panel.
         SafeArea(
           child: Column(
@@ -3481,13 +3770,22 @@ class _HudEditScreenState extends State<_HudEditScreen> {
               const SizedBox(height: 16),
               Text('CUSTOMISE HUD', style: _fgStyle(18, spacing: 6)),
               const SizedBox(height: 6),
-              Text('DRAG THE FIRE BUTTON TO MOVE IT',
+              Text('DRAG THE CONTROLS TO MOVE THEM',
                   style: _fgStyle(11, weight: FontWeight.w400, spacing: 2)),
               const SizedBox(height: 12),
-              _sliderRow('SIZE', '${(s.fireScale * 100).round()}%',
+              _sliderRow('FIRE SIZE', '${(s.fireScale * 100).round()}%',
                   s.fireScale, 0.6, 1.8, (v) => s.fireScale = v),
-              _sliderRow('OPACITY', '${(s.fireOpacity * 100).round()}%',
+              _sliderRow('FIRE OPACITY', '${(s.fireOpacity * 100).round()}%',
                   s.fireOpacity, 0.0, 1.0, (v) => s.fireOpacity = v),
+              _sliderRow('STICK SIZE', '${(s.stickScale * 100).round()}%',
+                  s.stickScale, 0.6, 1.8, (v) => s.stickScale = v),
+              _sliderRow(
+                  'STICK OPACITY',
+                  '${(s.stickOpacity * 100).round()}%',
+                  s.stickOpacity,
+                  0.0,
+                  1.0,
+                  (v) => s.stickOpacity = v),
               const SizedBox(height: 8),
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -3499,6 +3797,10 @@ class _HudEditScreenState extends State<_HudEditScreen> {
                         s.fireY = -1;
                         s.fireScale = 1.0;
                         s.fireOpacity = 1.0;
+                        s.stickX = -1;
+                        s.stickY = -1;
+                        s.stickScale = 1.0;
+                        s.stickOpacity = 1.0;
                       });
                       widget.onChanged();
                     },
@@ -3521,6 +3823,24 @@ class _HudEditScreenState extends State<_HudEditScreen> {
       ],
     );
   }
+}
+
+/// Movement-stick preview for the HUD editor: base ring with the thumb
+/// resting at center.
+class _StickPreviewPainter extends CustomPainter {
+  _StickPreviewPainter(this.opacity);
+
+  final double opacity;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Offset c = size.center(Offset.zero);
+    drawMoveStick(canvas, c, c, size.shortestSide / 2, opacity);
+  }
+
+  @override
+  bool shouldRepaint(_StickPreviewPainter oldDelegate) =>
+      oldDelegate.opacity != opacity;
 }
 
 class _FireButtonPreviewPainter extends CustomPainter {
