@@ -368,6 +368,7 @@ const List<String> kScenarios = [
   'WIGGLE',
   'DYNAMIC',
   'STRAFE',
+  'SWITCH',
 ];
 
 const List<String> kScenarioDesc = [
@@ -387,6 +388,8 @@ const List<String> kScenarioDesc = [
       'clicking — read the path and tap.',
   'Duel a strafing bot while moving yourself. Walk the ring with the left '
       'stick to hold your angle — positional tracking.',
+  'Three pills sliding left and right at three heights. Hold the trigger on '
+      'one to burn it down, then switch — damage banks, so nothing is lost.',
 ];
 
 // ---------------------------------------------------------------------------
@@ -459,9 +462,9 @@ const List<TuneParam> kTuneParams = [
   // STRAFE — REACTIVE's orbiting pill, but the player moves too. The bot keys
   // deliberately mirror the re_* names so _bp() can resolve either set from
   // one implementation; the mv_p* keys are the player's own movement.
-  TuneParam(7, 'mv_pspeed', 'PLAYER SPEED', 1.0, 10.0, 5.0),
-  TuneParam(7, 'mv_paccel', 'PLAYER ACCEL', 1.0, 20.0, 9.0),
-  TuneParam(7, 'mv_bound', 'MOVE RADIUS', 1.0, 8.0, 4.0),
+  TuneParam(7, 'mv_pspeed', 'PLAYER SPEED', 1.0, 10.0, 7.5),
+  TuneParam(7, 'mv_paccel', 'PLAYER ACCEL', 1.0, 20.0, 15.0),
+  TuneParam(7, 'mv_bound', 'MOVE RADIUS', 1.0, 8.0, 3.7),
   TuneParam(7, 'mv_strafe', 'BOT STRAFE SPEED', 1.0, 12.0, 8.6),
   TuneParam(7, 'mv_depth', 'BOT DEPTH SPEED', 0.0, 8.0, 5.0),
   TuneParam(7, 'mv_chmin', 'CHANGE MIN (S)', 0.05, 1.5, 0.22),
@@ -470,8 +473,23 @@ const List<TuneParam> kTuneParams = [
   TuneParam(7, 'mv_size', 'TARGET RADIUS', 0.1, 0.6, 0.4),
   TuneParam(7, 'mv_height', 'TARGET HEIGHT', 0.4, 2.5, 1.25),
   TuneParam(7, 'mv_room', 'ROOM SIZE', 6.0, 24.0, 14.0),
-  TuneParam(7, 'mv_distmin', 'MIN DISTANCE (≥ BOUND)', 2.0, 14.0, 5.0),
+  TuneParam(7, 'mv_distmin', 'MIN DISTANCE (≥ BOUND)', 2.0, 14.0, 6.0),
   TuneParam(7, 'mv_distmax', 'MAX DISTANCE', 2.0, 18.0, 9.0),
+  // SWITCH — three capsules at three elevations, each sliding left/right on
+  // its own erratic schedule. Sizing defaults keep the lanes visually
+  // separated and the bottom pill off the floor (kRoomFloor = -1.7):
+  // spread + height + size = 1.2 + 0.28 + 0.22 = 1.7 exactly.
+  TuneParam(8, 'sw_speed', 'STRAFE SPEED', 1.0, 14.0, 6.0),
+  TuneParam(8, 'sw_accel', 'ACCELERATION', 1.0, 20.0, 8.0),
+  TuneParam(8, 'sw_chmin', 'CHANGE MIN (S)', 0.05, 1.5, 0.18),
+  TuneParam(8, 'sw_chrange', 'CHANGE SPREAD (S)', 0.0, 2.0, 0.4),
+  TuneParam(8, 'sw_size', 'TARGET RADIUS', 0.1, 0.6, 0.22),
+  TuneParam(8, 'sw_height', 'TARGET HEIGHT', 0.15, 1.0, 0.28),
+  TuneParam(8, 'sw_dist', 'DISTANCE', 4.0, 14.0, 7.5),
+  TuneParam(8, 'sw_spread', 'LANE SPACING', 0.4, 4.0, 1.8),
+  TuneParam(8, 'sw_width', 'TRAVEL WIDTH', 1.0, 7.0, 4.0),
+  TuneParam(8, 'sw_kill', 'KILL TIME (S)', 0.2, 3.0, 1.0),
+  TuneParam(8, 'sw_respawn', 'RESPAWN TIME (S)', 0.2, 3.0, 1.0),
 ];
 
 final Map<String, double> kTuneDefaults = {
@@ -716,6 +734,7 @@ const List<double> kScoreScale = [
   1.43,
   1.0,
   1.43, // STRAFE: full-auto tracking like REACTIVE
+  1.43, // SWITCH: full-auto tracking, scored per landed autofire tick
 ];
 
 class RoundStats {
@@ -1181,6 +1200,23 @@ class TargetCube {
   double retargetT = 0; // time until the next heading change
 }
 
+/// SWITCH: one of the three lanes. A vertical capsule that slides left and
+/// right on its own erratic schedule and banks damage until it dies. Damage
+/// is never lost, so a kill can be chipped out across several visits.
+class SwitchPill {
+  SwitchPill(this.lane);
+
+  final int lane; // +1 above eye level, 0 at eye level, -1 below
+  double x = 0; // world X (the only axis it moves on)
+  double vx = 0; // current velocity
+  double tvx = 0; // velocity the easing chases
+  double retargetT = 0; // time until the next heading change
+  double damage = 0; // seconds of trigger-time banked toward the kill
+  double respawnT = 0; // > 0 while dead and counting down
+
+  bool get alive => respawnT <= 0;
+}
+
 class GameEngine extends ChangeNotifier {
   GameEngine({required this.onFinished});
 
@@ -1264,6 +1300,31 @@ class GameEngine extends ChangeNotifier {
         ? (tv('rx_distmin') + tv('rx_distmax')) / 2
         : (tv('fl_distmin') + tv('fl_distmax')) / 2;
     rDist = ((botMinDist + botMaxDist) / 2).clamp(botMinDist, botMaxDist);
+    // SWITCH: the lanes are symmetric about eye level, so the room has to be
+    // at least as tall as the outermost lane reaches — otherwise the bottom
+    // pill sinks through the floor once LANE SPACING is raised. At the default
+    // spacing this lands exactly on the stock room, so nothing visibly moves
+    // until the player actually widens the lanes.
+    final double reach = switchReach;
+    final double sfloor = math.min(kRoomFloor, -reach - 0.3);
+    final double sceil = math.max(kRoomCeil, reach + 0.3);
+    final double shalf = math.max(tv('sw_width') + 2.5, kRoomHalfW);
+    final double sback = math.max(tv('sw_dist') + 2.0, 6.0);
+    switchWalls = buildWalls(shalf, kRoomFront, sback,
+        floor: sfloor, ceil: sceil);
+    switchRoom =
+        buildRoom(shalf, kRoomFront, sback, floor: sfloor, ceil: sceil);
+    // Spread the three lanes out undamaged so they don't start stacked.
+    final double sw = tv('sw_width');
+    for (int i = 0; i < switchPills.length; i++) {
+      final SwitchPill p = switchPills[i];
+      p.x = (i - 1) * sw * 0.6;
+      p.vx = 0;
+      p.tvx = 0;
+      p.retargetT = 0;
+      p.damage = 0;
+      p.respawnT = 0;
+    }
   }
 
   // FLOAT 360 state: one sphere wandering around the player in spherical
@@ -1288,6 +1349,25 @@ class GameEngine extends ChangeNotifier {
       scenario == 5 ? kWiggleY + wY : sDist * math.sin(sEl);
   double get sphereZ =>
       scenario == 5 ? tv('wg_dist') : sDist * math.cos(sEl) * math.cos(sAz);
+
+  // SWITCH state: three pills, one per elevation, alive independently.
+  final List<SwitchPill> switchPills = <SwitchPill>[
+    SwitchPill(1),
+    SwitchPill(0),
+    SwitchPill(-1),
+  ];
+
+  // SWITCH arena geometry, rebuilt at setup because the room has to grow
+  // with LANE SPACING.
+  List<List<(double, double, double)>> switchWalls = const [];
+  List<(double, double, double, double, double, double)> switchRoom = const [];
+
+  /// How far the outermost lane reaches from eye level, capsule tip included.
+  double get switchReach =>
+      tv('sw_spread') + tv('sw_height') + tv('sw_size');
+
+  /// World Y of a lane's capsule center. Lane 0 sits at eye level.
+  double laneY(SwitchPill p) => p.lane * tv('sw_spread');
 
   // REACTIVE state: a pill that orbit-strafes around the centered player and
   // pushes in/out. Erratic leg lengths, snappy accel/decel.
@@ -1440,6 +1520,8 @@ class GameEngine extends ChangeNotifier {
       // frame's eye position.
       _updateMovement(dt);
       _updateReactive(dt);
+    } else if (scenario == 8) {
+      _updateSwitch(dt);
     } else if (arena != Size.zero) {
       // CUBES / BARDPILL / DYNAMIC: keep the wall stocked with N targets.
       if (scenario == 6) _moveDynamic(dt);
@@ -1447,14 +1529,15 @@ class GameEngine extends ChangeNotifier {
         targets.add(_spawn());
       }
     }
-    // Tracking modes (FLOAT/REACTIVE/REFLEX/WIGGLE/STRAFE): a held trigger
-    // fires full-auto. Click modes (CUBES/BARDPILL/DYNAMIC) fire one shot
-    // per press.
+    // Tracking modes (FLOAT/REACTIVE/REFLEX/WIGGLE/STRAFE/SWITCH): a held
+    // trigger fires full-auto. Click modes (CUBES/BARDPILL/DYNAMIC) fire one
+    // shot per press.
     if ((scenario == 1 ||
             scenario == 2 ||
             scenario == 4 ||
             scenario == 5 ||
-            scenario == 7) &&
+            scenario == 7 ||
+            scenario == 8) &&
         firePressed) {
       _autoFireT -= dt;
       if (_autoFireT <= 0) {
@@ -1655,6 +1738,58 @@ class GameEngine extends ChangeNotifier {
     }
   }
 
+  /// SWITCH: three capsules at three elevations, each sliding left and right
+  /// on its own erratic schedule. Damage banks while the trigger is held on a
+  /// pill and is never lost, so a kill can be chipped out over several visits.
+  void _updateSwitch(double dt) {
+    final double w = tv('sw_width');
+    final double top = tv('sw_speed');
+    final double k = math.min(1, dt * tv('sw_accel'));
+    for (final SwitchPill p in switchPills) {
+      if (!p.alive) {
+        p.respawnT -= dt;
+        if (p.respawnT <= 0) {
+          // Fresh pill: clean slate, new spot on the lane, new heading.
+          p.damage = 0;
+          p.x = (_rng.nextDouble() * 2 - 1) * w;
+          p.vx = 0;
+          p.retargetT = 0;
+        }
+        continue;
+      }
+      p.retargetT -= dt;
+      if (p.retargetT <= 0) {
+        // Erratic legs: random duration, full commit — only the direction
+        // is random, so a pill never dawdles at low speed.
+        p.retargetT = tv('sw_chmin') + _rng.nextDouble() * tv('sw_chrange');
+        p.tvx = (_rng.nextBool() ? 1 : -1) * top;
+      }
+      p.vx += (p.tvx - p.vx) * k;
+      p.x += p.vx * dt;
+      if (p.x > w) {
+        p.x = w;
+        p.tvx = -p.tvx.abs();
+        p.vx = -p.vx.abs();
+      } else if (p.x < -w) {
+        p.x = -w;
+        p.tvx = p.tvx.abs();
+        p.vx = p.vx.abs();
+      }
+    }
+    // Bank damage on whatever the crosshair is holding, but only under a
+    // held trigger — the same gate the full-auto scoring uses.
+    if (!firePressed) return;
+    final int i = aimedSwitchPill;
+    if (i < 0) return;
+    final SwitchPill p = switchPills[i];
+    p.damage += dt;
+    if (p.damage >= tv('sw_kill')) {
+      p.respawnT = tv('sw_respawn');
+      hitT = 0.25; // kill marker, a touch longer than a landed shot
+      HapticFeedback.mediumImpact();
+    }
+  }
+
   void _updateReactive(double dt) {
     _rRetargetT -= dt;
     if (_rRetargetT <= 0) {
@@ -1688,27 +1823,61 @@ class GameEngine extends ChangeNotifier {
     }
   }
 
-  /// Ray-capsule test against the pill (vertical capsule at rpX/rpZ).
-  /// Works entirely in eye-relative space, so it stays correct once the
-  /// player can move (STRAFE); with the eye at the origin it is unchanged.
-  bool _hitPill(double fx, double fy, double fz) {
+  /// Ray-capsule test against a vertical capsule centered at (wx, wyc, wz).
+  /// Returns the distance along the ray at closest approach, or -1 on a miss,
+  /// so callers with several capsules can take the nearest. Works entirely in
+  /// eye-relative space, so it stays correct once the player can move
+  /// (STRAFE); with the eye at the origin it is unchanged.
+  double _hitCapsuleAt(double fx, double fy, double fz, double wx, double wyc,
+      double wz, double r, double halfH) {
     final double dd = fx * fx + fz * fz;
-    if (dd < 1e-9) return false; // looking straight up/down
-    final double ax = rpX - camX, az = rpZ - camZ;
-    // Closest approach of the ray to the pill's vertical axis, in XZ.
+    if (dd < 1e-9) return -1; // looking straight up/down
+    final double ax = wx - camX, az = wz - camZ;
+    // Closest approach of the ray to the capsule's vertical axis, in XZ.
     final double t = (ax * fx + az * fz) / dd;
-    if (t < 0) return false;
+    if (t < 0) return -1;
     final double ex = ax - fx * t, ez = az - fz * t;
-    if (ex * ex + ez * ez > pillR * pillR) return false;
+    if (ex * ex + ez * ez > r * r) return -1;
     final double yAt = fy * t;
-    final double yLo = pillYC - pillHalfH - camY;
-    final double yHi = pillYC + pillHalfH - camY;
-    if (yAt >= yLo && yAt <= yHi) return true;
+    final double yLo = wyc - halfH - camY;
+    final double yHi = wyc + halfH - camY;
+    if (yAt >= yLo && yAt <= yHi) return t;
     // Near an end: test the cap sphere.
     final double cy = yAt < yLo ? yLo : yHi;
     final double dot = ax * fx + cy * fy + az * fz;
     final double d2 = ax * ax + cy * cy + az * az - dot * dot;
-    return dot > 0 && d2 <= pillR * pillR;
+    return dot > 0 && d2 <= r * r ? dot : -1;
+  }
+
+  /// REACTIVE / STRAFE: the single orbiting pill.
+  bool _hitPill(double fx, double fy, double fz) =>
+      _hitCapsuleAt(fx, fy, fz, rpX, pillYC, rpZ, pillR, pillHalfH) >= 0;
+
+  /// Index of the live SWITCH pill under the given ray, nearest first;
+  /// -1 when the ray misses all of them.
+  int _switchPillAt(double fx, double fy, double fz) {
+    final double z = tv('sw_dist');
+    final double r = tv('sw_size');
+    final double hh = tv('sw_height');
+    int best = -1;
+    double bestT = double.infinity;
+    for (int i = 0; i < switchPills.length; i++) {
+      final SwitchPill p = switchPills[i];
+      if (!p.alive) continue;
+      final double t = _hitCapsuleAt(fx, fy, fz, p.x, laneY(p), z, r, hh);
+      if (t >= 0 && t < bestT) {
+        best = i;
+        bestT = t;
+      }
+    }
+    return best;
+  }
+
+  /// The live SWITCH pill the crosshair is currently on, or -1.
+  int get aimedSwitchPill {
+    final double cp = math.cos(pitch);
+    return _switchPillAt(
+        cp * math.sin(yaw), math.sin(pitch), cp * math.cos(yaw));
   }
 
   /// Quick grow-in on spawn (0..1); targets then live until shot. Pre-round
@@ -1769,6 +1938,22 @@ class GameEngine extends ChangeNotifier {
       final double cp2 = math.cos(pitch);
       final bool hit =
           _hitPill(cp2 * math.sin(yaw), math.sin(pitch), cp2 * math.cos(yaw));
+      if (hit) {
+        _registerHit(_lastHitClock);
+        _lastHitClock = clock;
+      } else {
+        _registerMiss();
+      }
+      notifyListeners();
+      return;
+    }
+    if (scenario == 8) {
+      // Scored like the other tracking modes: every autofire tick that lands
+      // on a live pill is a hit. The kill itself is banked in _updateSwitch.
+      final double cp8 = math.cos(pitch);
+      final bool hit = _switchPillAt(
+              cp8 * math.sin(yaw), math.sin(pitch), cp8 * math.cos(yaw)) >=
+          0;
       if (hit) {
         _registerHit(_lastHitClock);
         _lastHitClock = clock;
@@ -1887,7 +2072,32 @@ class SoundFx {
   static const double missVolume = 0.3;
   double master = 1.0;
 
+  // We are a game making short blips, NOT a music app. audioplayers defaults to
+  // contentType.music + usageType.media + AUDIOFOCUS_GAIN, which tells Android
+  // "I am now the sole source of audio" — so Spotify et al. get paused the
+  // instant the first shot fires and never come back. Declaring sonification /
+  // game with NO focus request means our SFX mix over whatever the user is
+  // playing. iOS `ambient` is the equivalent: plays over other audio and is
+  // silenced by the ringer switch, which is what you want for game feedback.
+  static final AudioContext _mixContext = AudioContext(
+    android: const AudioContextAndroid(
+      contentType: AndroidContentType.sonification,
+      usageType: AndroidUsageType.game,
+      audioFocus: AndroidAudioFocus.none,
+    ),
+    // `ambient` mixes with others inherently; the plugin asserts if you also
+    // pass mixWithOthers explicitly, so the option set stays empty.
+    iOS: AudioContextIOS(category: AVAudioSessionCategory.ambient),
+  );
+
   Future<void> init() async {
+    // Set the global context first: it's what a freshly constructed AudioPlayer
+    // inherits, so no player is ever created holding exclusive focus.
+    try {
+      await AudioPlayer.global.setAudioContext(_mixContext);
+    } catch (_) {
+      // No audio backend (e.g. tests). The per-player calls below also no-op.
+    }
     // Build each player independently so one failure can't silence the whole
     // game. Any player that comes up means we're "ready".
     for (int i = 0; i < 4; i++) {
@@ -1909,6 +2119,7 @@ class SoundFx {
   Future<AudioPlayer?> _make(String asset, double volume) async {
     try {
       final AudioPlayer p = AudioPlayer();
+      await p.setAudioContext(_mixContext);
       await p.setReleaseMode(ReleaseMode.stop);
       await p.setPlayerMode(PlayerMode.mediaPlayer);
       await p.setVolume((volume * master).clamp(0.0, 1.0));
@@ -2211,8 +2422,9 @@ class _CachedText {
 
 // Room geometry builders (top-level so the engine can rebuild the REACTIVE
 // room from its tunable size). zf/zb are the near/far depth planes.
-List<List<(double, double, double)>> buildWalls(double w, double zf, double zb) {
-  const double f = kRoomFloor, c = kRoomCeil;
+List<List<(double, double, double)>> buildWalls(double w, double zf, double zb,
+    {double floor = kRoomFloor, double ceil = kRoomCeil}) {
+  final double f = floor, c = ceil;
   return [
     [(-w, f, zf), (w, f, zf), (w, f, zb), (-w, f, zb)], // floor
     [(-w, c, zf), (w, c, zf), (w, c, zb), (-w, c, zb)], // ceiling
@@ -2224,8 +2436,9 @@ List<List<(double, double, double)>> buildWalls(double w, double zf, double zb) 
 }
 
 List<(double, double, double, double, double, double)> buildRoom(
-    double w, double zf, double zb) {
-  const double f = kRoomFloor, c = kRoomCeil;
+    double w, double zf, double zb,
+    {double floor = kRoomFloor, double ceil = kRoomCeil}) {
+  final double f = floor, c = ceil;
   final lines = <(double, double, double, double, double, double)>[];
   for (final (double y1, double y2) in [(f, f), (c, c)]) {
     lines.add((-w, y1, zf, w, y2, zf));
@@ -2243,8 +2456,9 @@ List<(double, double, double, double, double, double)> buildRoom(
 /// Floor-plane grid lines (constant y = floor) across [-w..w] x [zf..zb],
 /// at the given spacing. Used as a horizontal reference in REACTIVE.
 List<(double, double, double, double, double, double)> buildFloorGrid(
-    double w, double zf, double zb, double spacing) {
-  const double f = kRoomFloor;
+    double w, double zf, double zb, double spacing,
+    {double floor = kRoomFloor}) {
+  final double f = floor;
   final lines = <(double, double, double, double, double, double)>[];
   for (double x = -w; x <= w + 1e-6; x += spacing) {
     lines.add((x, f, zf, x, f, zb));
@@ -2260,8 +2474,9 @@ List<(double, double, double, double, double, double)> buildFloorGrid(
 /// these fixed verticals sweep across the view and reverse when the target
 /// changes direction, giving the reversal cue a flat wall can't.
 List<(double, double, double, double, double, double)> buildWallGrid(
-    double w, double zf, double zb, double spacing) {
-  const double f = kRoomFloor, c = kRoomCeil;
+    double w, double zf, double zb, double spacing,
+    {double floor = kRoomFloor, double ceil = kRoomCeil}) {
+  final double f = floor, c = ceil;
   final lines = <(double, double, double, double, double, double)>[];
   // Front (z=zf) and back (z=zb) walls: verticals stepped along x.
   for (double x = -w; x <= w + 1e-6; x += spacing) {
@@ -2332,6 +2547,12 @@ class _GamePainter extends CustomPainter {
     _pillOutline
       ..color = settings.arenaBg
       ..strokeCap = StrokeCap.round;
+    // SWITCH: undamaged body sits dimmed so banked damage reads as a bright
+    // fill — but not so dim that an untouched pill is hard to track against
+    // the arena background.
+    _pillDim
+      ..color = settings.targetColor.withValues(alpha: 0.58)
+      ..strokeCap = StrokeCap.round;
     _pauseBar.color = settings.arenaAccent;
     // Precompute the active room's wall geometry and per-corner fog colors.
     // Fog depends only on distance to the eye, and in the fixed-camera modes
@@ -2339,7 +2560,9 @@ class _GamePainter extends CustomPainter {
     // are constant per round. STRAFE moves the eye, so it recolors per frame
     // (_dynamicFog) and skips this table.
     _walls = switch (game.scenario) {
-      0 || 3 || 6 => _wallsCubes, // CUBES + BARDPILL + DYNAMIC: far-wall room
+      // CUBES / BARDPILL / DYNAMIC: player faces a fixed far wall.
+      0 || 3 || 6 => _wallsCubes,
+      8 => game.switchWalls, // SWITCH: room grows with LANE SPACING
       2 || 7 => game.reactiveWalls, // REACTIVE + STRAFE: tunable room
       _ => _wallsFloat,
     };
@@ -2378,6 +2601,7 @@ class _GamePainter extends CustomPainter {
   final Paint _sphereFill = Paint();
   final Paint _pillCore = Paint();
   final Paint _pillOutline = Paint();
+  final Paint _pillDim = Paint();
   final Paint _pauseBar = Paint();
   final Paint _cubeEdge = Paint()
     ..style = PaintingStyle.stroke
@@ -2645,6 +2869,59 @@ class _GamePainter extends CustomPainter {
     canvas.drawLine(top, bottom, _pillCore..strokeWidth = 2 * r);
   }
 
+  /// SWITCH targets: three capsules at three elevations. Each is drawn dim
+  /// and fills from the bottom with banked damage, so how close a pill is to
+  /// dying is readable at a glance without extra HUD.
+  void _paintSwitchPills(Canvas canvas, Size size) {
+    final double z = game.tv('sw_dist');
+    final double r = game.tv('sw_size');
+    final double hh = game.tv('sw_height');
+    final double killT = game.tv('sw_kill');
+    final double cx = size.width / 2, cy = size.height / 2, fo = game.focal;
+    for (final SwitchPill p in game.switchPills) {
+      if (!p.alive) continue;
+      final double yc = game.laneY(p);
+      final (double x1, double y1, double z1) =
+          game.toCamera(p.x, yc + hh, z);
+      final (double x2, double y2, double z2) =
+          game.toCamera(p.x, yc - hh, z);
+      if (z1 <= kNearPlane || z2 <= kNearPlane) continue;
+      final Offset top = Offset(cx + fo * x1 / z1, cy - fo * y1 / z1);
+      final Offset bottom = Offset(cx + fo * x2 / z2, cy - fo * y2 / z2);
+      final double pr = fo * r * 2 / (z1 + z2);
+      canvas.drawLine(top, bottom, _pillOutline..strokeWidth = 2 * pr + 4);
+      canvas.drawLine(top, bottom, _pillDim..strokeWidth = 2 * pr);
+      final double frac = killT <= 0 ? 1.0 : (p.damage / killT).clamp(0.0, 1.0);
+      if (frac <= 0.001) continue;
+      // Damage reads as a level rising up the capsule. Drawing a short
+      // round-capped line would instead render a blob at the base (a
+      // zero-length round cap is a full circle) and spill past the
+      // silhouette, so clip the whole capsule to everything below the
+      // waterline and redraw it bright.
+      final Offset axis = top - bottom;
+      final double len = axis.distance;
+      if (len < 1e-3) continue;
+      final Offset u = axis / len; // unit vector, bottom -> top
+      final Offset perp = Offset(-u.dy, u.dx);
+      // Lerp between the capsule's true tips (cap centers pushed out by the
+      // radius) so 0 lights nothing and 1 lights all of it.
+      final Offset water = Offset.lerp(bottom - u * pr, top + u * pr, frac)!;
+      final double big = size.width + size.height;
+      final Path below = Path()
+        ..moveTo(water.dx + perp.dx * big, water.dy + perp.dy * big)
+        ..lineTo(water.dx - perp.dx * big, water.dy - perp.dy * big)
+        ..lineTo(water.dx - perp.dx * big - u.dx * big,
+            water.dy - perp.dy * big - u.dy * big)
+        ..lineTo(water.dx + perp.dx * big - u.dx * big,
+            water.dy + perp.dy * big - u.dy * big)
+        ..close();
+      canvas.save();
+      canvas.clipPath(below);
+      canvas.drawLine(top, bottom, _pillCore..strokeWidth = 2 * pr);
+      canvas.restore();
+    }
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     game.arena = size;
@@ -2673,6 +2950,7 @@ class _GamePainter extends CustomPainter {
     for (final (double ax, double ay, double az, double bx, double by,
         double bz) in (switch (game.scenario) {
       0 || 3 || 6 => _roomCubes,
+      8 => game.switchRoom,
       2 || 7 => game.reactiveRoom,
       _ => _roomFloat,
     })) {
@@ -2695,6 +2973,8 @@ class _GamePainter extends CustomPainter {
       _paintSphere(canvas, size);
     } else if (game.scenario == 2 || game.scenario == 7) {
       _paintPill(canvas, size);
+    } else if (game.scenario == 8) {
+      _paintSwitchPills(canvas, size);
     } else {
       // Static targets, far-to-near (they share a wall plane, so
       // center-distance ordering is fine).
@@ -3106,20 +3386,56 @@ class _TuningScreenState extends State<_TuningScreen> {
     );
   }
 
+  /// Restore one scenario's params, leaving every other scenario alone. Useful
+  /// because rank eligibility is per-scenario: you can be experimenting in
+  /// SWITCH and want REACTIVE back to ranked without losing your experiment.
+  void _resetScenario(int scenario) {
+    setState(() {
+      for (final TuneParam p in kTuneParams) {
+        if (p.scenario == scenario) widget.settings.tune[p.key] = p.def;
+      }
+    });
+    widget.onChanged();
+  }
+
   Widget _group(String title, int scenario) {
+    // Doubles as a rank-eligibility indicator: dimmed and inert means this
+    // scenario is already at defaults, so its scores count.
+    final bool isDefault = tuningIsDefault(scenario, widget.settings.tune);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const SizedBox(height: 8),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: Text(title,
-              style: TextStyle(
-                color: kFg,
-                fontSize: 15,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 5,
-              )),
+          padding: const EdgeInsets.fromLTRB(24, 0, 12, 0),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(title,
+                    style: TextStyle(
+                      color: kFg,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 5,
+                    )),
+              ),
+              TextButton(
+                onPressed: isDefault ? null : () => _resetScenario(scenario),
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(0, 32),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: Text(
+                  'RESET',
+                  style: uiLabel(11,
+                      color: isDefault ? kFg.withValues(alpha: .3) : kMag,
+                      track: 0.2,
+                      weight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
         ),
         const SizedBox(height: 6),
         for (final TuneParam p in kTuneParams.where((p) => p.scenario == scenario))
@@ -3156,6 +3472,7 @@ class _TuningScreenState extends State<_TuningScreen> {
                       _group('WIGGLE', 5),
                       _group('DYNAMIC', 6),
                       _group('STRAFE', 7),
+                      _group('SWITCH', 8),
                       const SizedBox(height: 14),
                       TextButton(
                         onPressed: () {
@@ -3166,7 +3483,7 @@ class _TuningScreenState extends State<_TuningScreen> {
                           });
                           widget.onChanged();
                         },
-                        child: Text('RESET TO DEFAULTS',
+                        child: Text('RESET ALL SCENARIOS',
                             style: _fgStyle(13,
                                 weight: FontWeight.w500, spacing: 3)),
                       ),
