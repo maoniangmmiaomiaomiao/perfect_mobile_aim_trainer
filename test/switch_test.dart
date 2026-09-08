@@ -50,7 +50,7 @@ void main() {
   }
 
   test('the room grows so no lane ever sinks through the floor', () {
-    for (final double spread in [0.4, 1.0, 1.8, 2.6, 4.0]) {
+    for (final double spread in [0.4, 1.0, 1.8, 2.6, 4.0, 5.0, 6.0]) {
       final GameEngine g =
           _engine(Map<String, double>.from(kTuneDefaults)..['sw_spread'] = spread);
       expect(roomFloorOf(g), lessThanOrEqualTo(-g.switchReach),

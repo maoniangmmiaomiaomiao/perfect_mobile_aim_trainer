@@ -479,16 +479,16 @@ const List<TuneParam> kTuneParams = [
   // its own erratic schedule. Sizing defaults keep the lanes visually
   // separated and the bottom pill off the floor (kRoomFloor = -1.7):
   // spread + height + size = 1.2 + 0.28 + 0.22 = 1.7 exactly.
-  TuneParam(8, 'sw_speed', 'STRAFE SPEED', 1.0, 14.0, 6.0),
-  TuneParam(8, 'sw_accel', 'ACCELERATION', 1.0, 20.0, 8.0),
-  TuneParam(8, 'sw_chmin', 'CHANGE MIN (S)', 0.05, 1.5, 0.18),
-  TuneParam(8, 'sw_chrange', 'CHANGE SPREAD (S)', 0.0, 2.0, 0.4),
-  TuneParam(8, 'sw_size', 'TARGET RADIUS', 0.1, 0.6, 0.22),
-  TuneParam(8, 'sw_height', 'TARGET HEIGHT', 0.15, 1.0, 0.28),
+  TuneParam(8, 'sw_speed', 'STRAFE SPEED', 1.0, 14.0, 5.0),
+  TuneParam(8, 'sw_accel', 'ACCELERATION', 1.0, 20.0, 5.9),
+  TuneParam(8, 'sw_chmin', 'CHANGE MIN (S)', 0.05, 1.5, 0.17),
+  TuneParam(8, 'sw_chrange', 'CHANGE SPREAD (S)', 0.0, 2.0, 0.3),
+  TuneParam(8, 'sw_size', 'TARGET RADIUS', 0.1, 0.6, 0.26),
+  TuneParam(8, 'sw_height', 'TARGET HEIGHT', 0.15, 1.0, 0.54),
   TuneParam(8, 'sw_dist', 'DISTANCE', 4.0, 14.0, 7.5),
-  TuneParam(8, 'sw_spread', 'LANE SPACING', 0.4, 4.0, 1.8),
+  TuneParam(8, 'sw_spread', 'LANE SPACING', 0.4, 6.0, 4.0),
   TuneParam(8, 'sw_width', 'TRAVEL WIDTH', 1.0, 7.0, 4.0),
-  TuneParam(8, 'sw_kill', 'KILL TIME (S)', 0.2, 3.0, 1.0),
+  TuneParam(8, 'sw_kill', 'KILL TIME (S)', 0.2, 3.0, 0.4),
   TuneParam(8, 'sw_respawn', 'RESPAWN TIME (S)', 0.2, 3.0, 1.0),
 ];
 
@@ -2091,13 +2091,12 @@ class SoundFx {
   );
 
   Future<void> init() async {
-    // Set the global context first: it's what a freshly constructed AudioPlayer
-    // inherits, so no player is ever created holding exclusive focus.
-    try {
-      await AudioPlayer.global.setAudioContext(_mixContext);
-    } catch (_) {
-      // No audio backend (e.g. tests). The per-player calls below also no-op.
-    }
+    // Deliberately NOT AudioPlayer.global.setAudioContext: on Android that
+    // method is the one that writes device-global AudioManager state
+    // (`audioManager.mode` and `isSpeakerphoneOn`), which forces an audio route
+    // change that can stutter or stop whatever else is playing. The per-player
+    // call in _make only touches our own player, and the focus manager re-reads
+    // the player's own context on every play(), so mixing is fully preserved.
     // Build each player independently so one failure can't silence the whole
     // game. Any player that comes up means we're "ready".
     for (int i = 0; i < 4; i++) {
@@ -2119,6 +2118,11 @@ class SoundFx {
   Future<AudioPlayer?> _make(String asset, double volume) async {
     try {
       final AudioPlayer p = AudioPlayer();
+      // Every player installs a FramePositionUpdater that schedules a frame
+      // callback and makes a getCurrentPosition platform call on EVERY frame
+      // while it plays. We never read position, so across seven players that is
+      // pure method-channel traffic competing with the render loop.
+      p.positionUpdater = null;
       await p.setAudioContext(_mixContext);
       await p.setReleaseMode(ReleaseMode.stop);
       await p.setPlayerMode(PlayerMode.mediaPlayer);
@@ -2130,8 +2134,20 @@ class SoundFx {
     }
   }
 
+  // One fire-and-forget method-channel message, and the sound is on its way.
+  //
+  // This used to be `seek(0).then((_) => resume())`, which is why hits sounded
+  // late: audioplayers' seek() does not complete until Android's MediaPlayer
+  // fires OnSeekComplete back over the event channel, so every shot paid two
+  // full Dart<->platform round trips plus a real seek before the first sample —
+  // while the hit marker is set synchronously and paints on the next frame.
+  //
+  // The seek was redundant anyway. Under ReleaseMode.stop the plugin's
+  // onCompletion() already calls stop(), which does pause() + seek(0) natively,
+  // so a finished player is sitting at position 0 with playing == false and
+  // resume() alone replays it from the top.
   void _trigger(AudioPlayer p) {
-    p.seek(Duration.zero).then((_) => p.resume()).catchError((_) {});
+    p.resume().catchError((_) {});
   }
 
   void hit() {
