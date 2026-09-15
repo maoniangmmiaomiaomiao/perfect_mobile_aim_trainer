@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
 import 'dart:math' as math;
@@ -286,6 +287,11 @@ const double kBardR = 0.3; // BARDPILL sphere radius (world units) — small
 const double kWiggleY = 0.0; // WIGGLE head height: eye level (screen center)
 const double kLookSens = 0.0042; // radians per logical pixel of swipe
 const double kPitchLimit = 1.1; // radians
+
+// Gyro aim modes (AppSettings.gyroMode), the same set mobile shooters offer.
+const int kGyroOff = 0;
+const int kGyroAlways = 1;
+const int kGyroWhileFiring = 2;
 const double kNearPlane = 0.2;
 // Bot target sizes/room are now tunable per scenario; see kTuneParams.
 
@@ -539,6 +545,14 @@ class AppSettings {
   double sensitivity = 1.0;
   double fov = 50; // degrees across the screen's shortest side
 
+  // Gyro aim. Sensitivity 1.0 is "natural": turning the phone 30° turns the
+  // camera 30°.
+  int gyroMode = kGyroOff;
+  double gyroSensX = 1.0;
+  double gyroSensY = 1.0;
+  bool gyroInvertX = false;
+  bool gyroInvertY = false;
+
   // HUD layout. Negative coords mean "default position" (bottom-right).
   double fireX = -1; // normalized 0..1 center of the FIRE button
   double fireY = -1;
@@ -576,6 +590,11 @@ class AppSettings {
         Color(prefs.getInt('crosshair_border_color') ?? 0xFF000000);
     sensitivity = prefs.getDouble('sensitivity') ?? 1.0;
     fov = prefs.getDouble('fov') ?? 50;
+    gyroMode = prefs.getInt('gyro_mode') ?? kGyroOff;
+    gyroSensX = prefs.getDouble('gyro_sens_x') ?? 1.0;
+    gyroSensY = prefs.getDouble('gyro_sens_y') ?? 1.0;
+    gyroInvertX = prefs.getBool('gyro_invert_x') ?? false;
+    gyroInvertY = prefs.getBool('gyro_invert_y') ?? false;
     fireX = prefs.getDouble('fire_x') ?? -1;
     fireY = prefs.getDouble('fire_y') ?? -1;
     fireScale = prefs.getDouble('fire_scale') ?? 1.0;
@@ -607,6 +626,11 @@ class AppSettings {
         'crosshair_border_color', crosshairBorderColor.toARGB32());
     await prefs.setDouble('sensitivity', sensitivity);
     await prefs.setDouble('fov', fov);
+    await prefs.setInt('gyro_mode', gyroMode);
+    await prefs.setDouble('gyro_sens_x', gyroSensX);
+    await prefs.setDouble('gyro_sens_y', gyroSensY);
+    await prefs.setBool('gyro_invert_x', gyroInvertX);
+    await prefs.setBool('gyro_invert_y', gyroInvertY);
     await prefs.setDouble('fire_x', fireX);
     await prefs.setDouble('fire_y', fireY);
     await prefs.setDouble('fire_scale', fireScale);
@@ -1475,6 +1499,14 @@ class GameEngine extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Gyro aim: radians turned, already in camera terms (yaw right, pitch up).
+  /// No repaint request — gyro samples outpace frames, and update() repaints.
+  void turn(double dYaw, double dPitch) {
+    if (!running || paused) return;
+    yaw += dYaw;
+    pitch = (pitch + dPitch).clamp(-kPitchLimit, kPitchLimit);
+  }
+
   /// World point -> camera space (x right, y up, z forward). Translates to the
   /// eye first, so everything downstream (projection, fog, near-plane clipping)
   /// follows the camera when it moves.
@@ -2047,6 +2079,72 @@ class GameEngine extends ChangeNotifier {
 }
 
 // ---------------------------------------------------------------------------
+// Gyro aim. The native side (MainActivity.kt / AppDelegate.swift) reads the
+// OS's bias-corrected rotation rate, integrates it with sensor timestamps and
+// maps it to screen axes for the current landscape orientation, then streams
+// [dYaw, dPitch, dt] — so Dart only filters, scales and applies it.
+// ---------------------------------------------------------------------------
+class GyroInput {
+  static const EventChannel _channel = EventChannel('aimranked/gyro');
+
+  StreamSubscription<dynamic>? _sub;
+  final GyroFilter filter = GyroFilter();
+
+  bool get active => _sub != null;
+
+  void start(void Function(double dYaw, double dPitch) onTurn) {
+    if (_sub != null) return;
+    filter.reset();
+    _sub = _channel.receiveBroadcastStream().listen(
+      (dynamic e) {
+        final List<dynamic> v = e as List<dynamic>;
+        final (double y, double p) = filter.apply((v[0] as num).toDouble(),
+            (v[1] as num).toDouble(), (v[2] as num).toDouble());
+        onTurn(y, p);
+      },
+      // No gyroscope, or the platform side is missing: aim stays touch-only.
+      onError: (Object _) => stop(),
+      cancelOnError: true,
+    );
+  }
+
+  void stop() {
+    _sub?.cancel();
+    _sub = null;
+  }
+}
+
+/// Soft tiered smoothing, the standard gyro treatment (as in Steam Input and
+/// JoyShockMapper): tiny rotations — sensor noise and hand tremor — go through
+/// a short moving average so a steady hold doesn't shimmer, while anything
+/// above the threshold passes straight through with no added latency. The
+/// blend is gradual, so there is no dead zone and no step when crossing it.
+class GyroFilter {
+  static const double threshold = 0.08; // rad/s (~4.6°/s)
+  static const double smoothTime = 0.05; // s, the average's time constant
+
+  double _sYaw = 0, _sPitch = 0;
+
+  void reset() {
+    _sYaw = 0;
+    _sPitch = 0;
+  }
+
+  (double, double) apply(double dYaw, double dPitch, double dt) {
+    if (dt <= 0) return (0, 0);
+    final double ry = dYaw / dt, rp = dPitch / dt;
+    final double mag = math.sqrt(ry * ry + rp * rp);
+    // 0 below threshold/2, 1 above threshold, linear between.
+    final double direct =
+        ((mag - threshold * 0.5) / (threshold * 0.5)).clamp(0.0, 1.0);
+    final double k = math.min(1.0, dt / smoothTime);
+    _sYaw += (ry * (1 - direct) - _sYaw) * k;
+    _sPitch += (rp * (1 - direct) - _sPitch) * k;
+    return ((ry * direct + _sYaw) * dt, (rp * direct + _sPitch) * dt);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Low-latency SFX. The fix for full-auto frame drops: each clip is decoded
 // ONCE up front (setSource), and a shot just rewinds + replays a preloaded
 // player — no per-shot asset resolution or decode. A small round-robin lets
@@ -2200,6 +2298,7 @@ class _GameScreenState extends State<GameScreen>
   late final GameEngine _game;
   late final Ticker _ticker;
   final SoundFx _sfx = SoundFx();
+  final GyroInput _gyro = GyroInput();
   Duration _prev = Duration.zero;
 
   int? _lookPointer;
@@ -2230,6 +2329,21 @@ class _GameScreenState extends State<GameScreen>
     _game.stats.scoreScale = kScoreScale[widget.scenario];
     _game.applyTuning(widget.settings.tune);
     _ticker = createTicker(_tick)..start();
+    _startGyro();
+  }
+
+  void _startGyro() {
+    final AppSettings s = widget.settings;
+    if (s.gyroMode == kGyroOff) return;
+    final double sx = s.gyroInvertX ? -s.gyroSensX : s.gyroSensX;
+    final double sy = s.gyroInvertY ? -s.gyroSensY : s.gyroSensY;
+    _gyro.start((double dYaw, double dPitch) {
+      if (s.gyroMode == kGyroWhileFiring && !_game.firePressed) {
+        _gyro.filter.reset();
+        return;
+      }
+      _game.turn(dYaw * sx, dPitch * sy);
+    });
   }
 
   @override
@@ -2241,6 +2355,12 @@ class _GameScreenState extends State<GameScreen>
         _game.started &&
         !_game.paused) {
       _setPaused(true);
+    }
+    // Don't hold the sensor in the background (pre-round has no auto-pause).
+    if (state == AppLifecycleState.resumed) {
+      if (!_game.paused) _startGyro();
+    } else {
+      _gyro.stop();
     }
   }
 
@@ -2266,6 +2386,7 @@ class _GameScreenState extends State<GameScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _ticker.dispose();
+    _gyro.stop();
     _game.dispose();
     _sfx.dispose();
     super.dispose();
@@ -2279,9 +2400,11 @@ class _GameScreenState extends State<GameScreen>
         _game.stickActiveBase = null;
         _game.stopMoving();
         _ticker.stop();
+        _gyro.stop();
       } else {
         _prev = Duration.zero;
         _ticker.start();
+        _startGyro();
       }
     });
   }
@@ -3603,6 +3726,37 @@ Widget _settingsSliderRow(String label, String value) {
   );
 }
 
+/// An outlined option chip; the selected one gets a solid, thicker border.
+Widget _settingsChoice(String label, bool selected, VoidCallback onTap) {
+  return GestureDetector(
+    onTap: onTap,
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: BoxDecoration(
+        border: Border.all(
+          color: selected ? kFg : kFg.withValues(alpha: .35),
+          width: selected ? 2 : 1,
+        ),
+      ),
+      child: Text(label, style: _fgStyle(13)),
+    ),
+  );
+}
+
+/// A label with an ON/OFF chip on the right.
+Widget _settingsToggleRow(String label, bool value, VoidCallback onTap) {
+  return Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 24),
+    child: Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        _settingsLabel(label),
+        _settingsChoice(value ? 'ON' : 'OFF', value, onTap),
+      ],
+    ),
+  );
+}
+
 /// A back bar used by every sub-screen.
 Widget _settingsHeader(String title, VoidCallback onBack) {
   return Row(
@@ -3859,7 +4013,7 @@ class _ColorsSettingsScreen extends StatelessWidget {
   }
 }
 
-// General section: sensitivity and diagnostics.
+// General section: sensitivity, gyro aim and diagnostics.
 class _GeneralSettingsScreen extends StatelessWidget {
   const _GeneralSettingsScreen({
     required this.settings,
@@ -3908,6 +4062,62 @@ class _GeneralSettingsScreen extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(horizontal: 24),
                         child: Align(
                           alignment: Alignment.centerLeft,
+                          child: _settingsLabel('GYROSCOPE'),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Wrap(
+                            spacing: 10,
+                            runSpacing: 10,
+                            children: [
+                              for (final (int mode, String label) in const [
+                                (kGyroOff, 'OFF'),
+                                (kGyroAlways, 'ALWAYS'),
+                                (kGyroWhileFiring, 'WHILE FIRING'),
+                              ])
+                                _settingsChoice(label, s.gyroMode == mode, () {
+                                  s.gyroMode = mode;
+                                  onChanged();
+                                }),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (s.gyroMode != kGyroOff) ...[
+                        const SizedBox(height: 14),
+                        _settingsSliderRow('GYRO HORIZONTAL',
+                            '${s.gyroSensX.toStringAsFixed(1)}X'),
+                        _settingsSlider(s.gyroSensX, 0.2, 5.0, (v) {
+                          s.gyroSensX = v;
+                          onChanged();
+                        }),
+                        _settingsSliderRow('GYRO VERTICAL',
+                            '${s.gyroSensY.toStringAsFixed(1)}X'),
+                        _settingsSlider(s.gyroSensY, 0.2, 5.0, (v) {
+                          s.gyroSensY = v;
+                          onChanged();
+                        }),
+                        const SizedBox(height: 6),
+                        _settingsToggleRow('INVERT HORIZONTAL', s.gyroInvertX,
+                            () {
+                          s.gyroInvertX = !s.gyroInvertX;
+                          onChanged();
+                        }),
+                        const SizedBox(height: 10),
+                        _settingsToggleRow('INVERT VERTICAL', s.gyroInvertY, () {
+                          s.gyroInvertY = !s.gyroInvertY;
+                          onChanged();
+                        }),
+                      ],
+                      const SizedBox(height: 20),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
                           child: _settingsLabel('FPS LIMIT'),
                         ),
                       ),
@@ -3919,59 +4129,19 @@ class _GeneralSettingsScreen extends StatelessWidget {
                           runSpacing: 10,
                           children: [
                             for (final int hz in const [0, 60, 90, 120, 144, 240])
-                              GestureDetector(
-                                onTap: () {
-                                  s.fpsLimit = hz;
-                                  onChanged();
-                                },
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 16, vertical: 8),
-                                  decoration: BoxDecoration(
-                                    border: Border.all(
-                                      color: s.fpsLimit == hz
-                                          ? kFg
-                                          : kFg.withValues(alpha: .35),
-                                      width: s.fpsLimit == hz ? 2 : 1,
-                                    ),
-                                  ),
-                                  child: Text(hz == 0 ? 'OFF' : '$hz',
-                                      style: _fgStyle(13)),
-                                ),
-                              ),
+                              _settingsChoice(
+                                  hz == 0 ? 'OFF' : '$hz', s.fpsLimit == hz, () {
+                                s.fpsLimit = hz;
+                                onChanged();
+                              }),
                           ],
                         ),
                       ),
                       const SizedBox(height: 20),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 24),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            _settingsLabel('FPS COUNTER'),
-                            GestureDetector(
-                              onTap: () {
-                                s.showFps = !s.showFps;
-                                onChanged();
-                              },
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 18, vertical: 8),
-                                decoration: BoxDecoration(
-                                  border: Border.all(
-                                    color: s.showFps
-                                        ? kFg
-                                        : kFg.withValues(alpha: .35),
-                                    width: s.showFps ? 2 : 1,
-                                  ),
-                                ),
-                                child: Text(s.showFps ? 'ON' : 'OFF',
-                                    style: _fgStyle(13)),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                      _settingsToggleRow('FPS COUNTER', s.showFps, () {
+                        s.showFps = !s.showFps;
+                        onChanged();
+                      }),
                       const SizedBox(height: 24),
                     ],
                   ),
