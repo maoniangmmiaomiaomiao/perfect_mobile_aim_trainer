@@ -41,12 +41,6 @@ private class GyroStreamHandler(private val context: Context) :
     private var rotation = Surface.ROTATION_0
     private var lastNs = 0L
 
-    // Integrated since the last flush. Samples arrive at ~200Hz; flushing at
-    // most every 4ms keeps channel traffic bounded on sensors that run faster.
-    private var accYaw = 0.0
-    private var accPitch = 0.0
-    private var accDt = 0.0
-
     override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
         val gyro = sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
         if (gyro == null) {
@@ -55,15 +49,13 @@ private class GyroStreamHandler(private val context: Context) :
         }
         sink = events
         lastNs = 0L
-        accYaw = 0.0
-        accPitch = 0.0
-        accDt = 0.0
         refreshRotation()
         // 180° landscape flips don't trigger a configuration change, so track
         // rotation through the display listener instead.
         displays.registerDisplayListener(this, main)
-        // 5000us = 200Hz, the most Android 12+ allows without an extra permission.
-        sensors.registerListener(this, gyro, 5000, main)
+        // The gyro's fastest rate (typically 400-500Hz). Above 200Hz this relies
+        // on HIGH_SAMPLING_RATE_SENSORS in the manifest.
+        sensors.registerListener(this, gyro, SensorManager.SENSOR_DELAY_FASTEST, main)
     }
 
     override fun onCancel(arguments: Any?) {
@@ -96,15 +88,8 @@ private class GyroStreamHandler(private val context: Context) :
             else -> { wUp = wy; wRight = wx }
         }
         // Right-hand rule: +wUp swings the back camera left, +wRight tilts it up.
-        accYaw += -wUp * dt
-        accPitch += wRight * dt
-        accDt += dt
-        if (accDt >= 0.004) {
-            out.success(doubleArrayOf(accYaw, accPitch, accDt))
-            accYaw = 0.0
-            accPitch = 0.0
-            accDt = 0.0
-        }
+        // Every sample is sent as it lands, so none wait on a batch.
+        out.success(doubleArrayOf(-wUp * dt, wRight * dt, dt))
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
