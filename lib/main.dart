@@ -4032,7 +4032,7 @@ class _GeneralSettingsScreen extends StatelessWidget {
                       const SizedBox(height: 8),
                       _settingsSliderRow(
                           '灵敏度', '${s.sensitivity.toStringAsFixed(1)}X'),
-                      _settingsSlider(s.sensitivity, 0.4, 2.4, (v) {
+                      _settingsSlider(s.sensitivity, 0.4, 4.8, (v) {
                         s.sensitivity = v;
                         onChanged();
                       }),
@@ -4081,13 +4081,13 @@ class _GeneralSettingsScreen extends StatelessWidget {
                         const SizedBox(height: 14),
                         _settingsSliderRow('陀螺仪水平',
                             '${s.gyroSensX.toStringAsFixed(1)}X'),
-                        _settingsSlider(s.gyroSensX, 0.2, 5.0, (v) {
+                        _settingsSlider(s.gyroSensX, 0.2, 10.0, (v) {
                           s.gyroSensX = v;
                           onChanged();
                         }),
                         _settingsSliderRow('陀螺仪垂直',
                             '${s.gyroSensY.toStringAsFixed(1)}X'),
-                        _settingsSlider(s.gyroSensY, 0.2, 5.0, (v) {
+                        _settingsSlider(s.gyroSensY, 0.2, 10.0, (v) {
                           s.gyroSensY = v;
                           onChanged();
                         }),
