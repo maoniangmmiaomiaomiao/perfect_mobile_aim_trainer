@@ -61,7 +61,7 @@ TextStyle uiLabel(double size,
         double track = 0.14,
         FontWeight weight = FontWeight.w600}) =>
     TextStyle(
-        fontFamily: 'Rajdhani',
+        fontFamily: 'Noto Sans CJK SC',
         fontSize: size,
         color: color,
         fontWeight: weight,
@@ -331,7 +331,7 @@ class AimTrainerApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Aim Ranked',
+      title: '瞄准排位',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
@@ -366,36 +366,27 @@ enum _Screen {
 }
 
 const List<String> kScenarios = [
-  'CUBES',
-  'FLOAT 360',
-  'REACTIVE',
-  'BARDPILL',
-  'REFLEX 360',
-  'WIGGLE',
-  'DYNAMIC',
-  'STRAFE',
-  'SWITCH',
+  '方块点击',
+  '360°漫游',
+  '横移反应',
+  '一墙四靶',
+  '360°瞬移',
+  '微动追踪',
+  '移动方块',
+  '走位对枪',
+  '三轨切换',
 ];
 
 const List<String> kScenarioDesc = [
-  'Flick between static cubes on the far wall. Pure target switching, '
-      'precision and click timing.',
-  'Track a single sphere drifting around you in full 360°. Smooth tracking '
-      'and movement reading.',
-  'Track a strafing bot that jukes left/right and pushes in and out. '
-      'Reactive tracking under pressure.',
-  'Pop four small static spheres on a single wall. Precise one-shot '
-      'clicking and fast target switching.',
-  'Track a sphere that snaps to new headings instantly — infinite '
-      'acceleration, zero easing. Reflex-heavy 360° tracking.',
-  'Hold on a small head-height sphere jittering within a tiny area — slow '
-      'micro-movements with constant direction changes. Precision tracking.',
-  'Click small cubes drifting around the far wall in 2D. Moving-target '
-      'clicking — read the path and tap.',
-  'Duel a strafing bot while moving yourself. Walk the ring with the left '
-      'stick to hold your angle — positional tracking.',
-  'Three pills sliding left and right at three heights. Hold the trigger on '
-      'one to burn it down, then switch — damage banks, so nothing is lost.',
+  '在远墙静态方块间甩枪切换，纯目标切换、精度与点击时机。',
+  '追踪绕你 360° 缓慢漂移的球体，练平滑跟枪与移动预判。',
+  '追踪左右变向、前后逼近的机器人，高压下练反应跟枪。',
+  '快速点掉单面墙上的四个小球，练单发精度与目标快速切换。',
+  '追踪瞬间跳向新方位的球体——无限加速度、零缓动，极限反应 360° 跟枪。',
+  '准星咬住头部高度小球在极小范围内的抖动——慢速微调、频繁变向，练精密追踪。',
+  '点掉远墙二维漂移的小方块，预判移动轨迹后点击。',
+  '自己同时移动并对决横移机器人，用左摇杆绕圈保持角度——走位追踪。',
+  '三条不同高度的胶囊左右滑动，按住开火打掉一条再切换——伤害累积不丢失。',
 ];
 
 // ---------------------------------------------------------------------------
@@ -416,86 +407,86 @@ class TuneParam {
 
 const List<TuneParam> kTuneParams = [
   // FLOAT 360
-  TuneParam(1, 'fl_orbit', 'ORBIT SPEED', 0.5, 4.0, 1.4),
-  TuneParam(1, 'fl_vert', 'VERTICAL SPEED', 0.0, 1.5, 0.65),
-  TuneParam(1, 'fl_depth', 'DEPTH SPEED', 0.0, 4.0, 2.6),
-  TuneParam(1, 'fl_chmin', 'CHANGE MIN (S)', 0.1, 2.0, 0.15),
-  TuneParam(1, 'fl_chrange', 'CHANGE SPREAD (S)', 0.0, 2.0, 0.65),
-  TuneParam(1, 'fl_accel', 'ACCELERATION', 0.5, 10.0, 4.3),
-  TuneParam(1, 'fl_size', 'TARGET SIZE', 0.1, 0.7, 0.33),
-  TuneParam(1, 'fl_distmin', 'MIN DISTANCE', 2.0, 8.0, 6.0),
-  TuneParam(1, 'fl_distmax', 'MAX DISTANCE', 2.0, 8.0, 6.0),
+  TuneParam(1, 'fl_orbit', '环绕速度', 0.5, 4.0, 1.4),
+  TuneParam(1, 'fl_vert', '垂直速度', 0.0, 1.5, 0.65),
+  TuneParam(1, 'fl_depth', '纵深速度', 0.0, 4.0, 2.6),
+  TuneParam(1, 'fl_chmin', '变向间隔(秒)', 0.1, 2.0, 0.15),
+  TuneParam(1, 'fl_chrange', '变向浮动(秒)', 0.0, 2.0, 0.65),
+  TuneParam(1, 'fl_accel', '加速度', 0.5, 10.0, 4.3),
+  TuneParam(1, 'fl_size', '目标大小', 0.1, 0.7, 0.33),
+  TuneParam(1, 'fl_distmin', '最小距离', 2.0, 8.0, 6.0),
+  TuneParam(1, 'fl_distmax', '最大距离', 2.0, 8.0, 6.0),
   // REACTIVE
-  TuneParam(2, 're_strafe', 'STRAFE SPEED', 1.0, 12.0, 8.6),
-  TuneParam(2, 're_depth', 'DEPTH SPEED', 0.0, 8.0, 6.4),
-  TuneParam(2, 're_chmin', 'CHANGE MIN (S)', 0.05, 1.5, 0.22),
-  TuneParam(2, 're_chrange', 'CHANGE SPREAD (S)', 0.0, 2.0, 0.35),
-  TuneParam(2, 're_accel', 'ACCELERATION', 1.0, 15.0, 6.9),
-  TuneParam(2, 're_size', 'TARGET RADIUS', 0.1, 0.6, 0.4),
-  TuneParam(2, 're_height', 'TARGET HEIGHT', 0.4, 2.5, 1.25),
-  TuneParam(2, 're_room', 'ROOM SIZE', 6.0, 24.0, 14.0),
-  TuneParam(2, 're_distmin', 'MIN DISTANCE', 2.0, 14.0, 4.0),
-  TuneParam(2, 're_distmax', 'MAX DISTANCE', 2.0, 18.0, 9.0),
+  TuneParam(2, 're_strafe', '横移速度', 1.0, 12.0, 8.6),
+  TuneParam(2, 're_depth', '纵深速度', 0.0, 8.0, 6.4),
+  TuneParam(2, 're_chmin', '变向间隔(秒)', 0.05, 1.5, 0.22),
+  TuneParam(2, 're_chrange', '变向浮动(秒)', 0.0, 2.0, 0.35),
+  TuneParam(2, 're_accel', '加速度', 1.0, 15.0, 6.9),
+  TuneParam(2, 're_size', '目标半径', 0.1, 0.6, 0.4),
+  TuneParam(2, 're_height', '目标高度', 0.4, 2.5, 1.25),
+  TuneParam(2, 're_room', '场地大小', 6.0, 24.0, 14.0),
+  TuneParam(2, 're_distmin', '最小距离', 2.0, 14.0, 4.0),
+  TuneParam(2, 're_distmax', '最大距离', 2.0, 18.0, 9.0),
   // REFLEX 360 — FLOAT's orbit model but with infinite acceleration (no accel
   // param: velocity snaps instantly). Target size defaults 10% above FLOAT's
   // 0.33. Snappier change cadence makes it juke more often.
-  TuneParam(4, 'rx_orbit', 'ORBIT SPEED', 0.5, 5.0, 0.7),
-  TuneParam(4, 'rx_vert', 'VERTICAL SPEED', 0.0, 1.5, 0.52),
-  TuneParam(4, 'rx_depth', 'DEPTH SPEED', 0.0, 4.0, 1.4),
-  TuneParam(4, 'rx_chmin', 'CHANGE MIN (S)', 0.05, 2.0, 0.36),
-  TuneParam(4, 'rx_chrange', 'CHANGE SPREAD (S)', 0.0, 2.0, 0.22),
-  TuneParam(4, 'rx_size', 'TARGET SIZE', 0.1, 0.7, 0.35),
-  TuneParam(4, 'rx_distmin', 'MIN DISTANCE', 2.0, 8.0, 7.0),
-  TuneParam(4, 'rx_distmax', 'MAX DISTANCE', 2.0, 8.0, 7.0),
+  TuneParam(4, 'rx_orbit', '环绕速度', 0.5, 5.0, 0.7),
+  TuneParam(4, 'rx_vert', '垂直速度', 0.0, 1.5, 0.52),
+  TuneParam(4, 'rx_depth', '纵深速度', 0.0, 4.0, 1.4),
+  TuneParam(4, 'rx_chmin', '变向间隔(秒)', 0.05, 2.0, 0.36),
+  TuneParam(4, 'rx_chrange', '变向浮动(秒)', 0.0, 2.0, 0.22),
+  TuneParam(4, 'rx_size', '目标大小', 0.1, 0.7, 0.35),
+  TuneParam(4, 'rx_distmin', '最小距离', 2.0, 8.0, 7.0),
+  TuneParam(4, 'rx_distmax', '最大距离', 2.0, 8.0, 7.0),
   // WIGGLE — a small sphere that jitters within a tiny 2D area at a fixed
   // distance (head-height), both axes wiggling independently. All sizing and
   // movement values are tunable here.
-  TuneParam(5, 'wg_speed', 'SPEED', 0.1, 4.0, 1.0),
-  TuneParam(5, 'wg_amp', 'RANGE', 0.1, 3.0, 1.02),
-  TuneParam(5, 'wg_chmin', 'CHANGE MIN (S)', 0.05, 1.0, 0.3),
-  TuneParam(5, 'wg_chrange', 'CHANGE SPREAD (S)', 0.0, 1.0, 0.33),
-  TuneParam(5, 'wg_accel', 'ACCELERATION', 1.0, 20.0, 7.0),
-  TuneParam(5, 'wg_size', 'TARGET SIZE', 0.1, 0.6, 0.17),
-  TuneParam(5, 'wg_dist', 'DISTANCE', 3.0, 10.0, 6.0),
+  TuneParam(5, 'wg_speed', '速度', 0.1, 4.0, 1.0),
+  TuneParam(5, 'wg_amp', '范围', 0.1, 3.0, 1.02),
+  TuneParam(5, 'wg_chmin', '变向间隔(秒)', 0.05, 1.0, 0.3),
+  TuneParam(5, 'wg_chrange', '变向浮动(秒)', 0.0, 1.0, 0.33),
+  TuneParam(5, 'wg_accel', '加速度', 1.0, 20.0, 7.0),
+  TuneParam(5, 'wg_size', '目标大小', 0.1, 0.6, 0.17),
+  TuneParam(5, 'wg_dist', '距离', 3.0, 10.0, 6.0),
   // DYNAMIC — small cubes drifting in 2D across the far wall, click to pop.
   // CUBE COUNT is a slider (rounded to a whole number when used).
-  TuneParam(6, 'dc_count', 'CUBE COUNT', 1.0, 8.0, 4.0),
-  TuneParam(6, 'dc_size', 'CUBE SIZE', 0.1, 1.0, 0.35),
-  TuneParam(6, 'dc_speed', 'SPEED', 0.0, 8.0, 2.5),
-  TuneParam(6, 'dc_accel', 'ACCELERATION', 0.5, 15.0, 4.0),
-  TuneParam(6, 'dc_chmin', 'CHANGE MIN (S)', 0.1, 3.0, 0.6),
-  TuneParam(6, 'dc_chrange', 'CHANGE SPREAD (S)', 0.0, 3.0, 0.9),
+  TuneParam(6, 'dc_count', '方块数量', 1.0, 8.0, 4.0),
+  TuneParam(6, 'dc_size', '方块大小', 0.1, 1.0, 0.35),
+  TuneParam(6, 'dc_speed', '速度', 0.0, 8.0, 2.5),
+  TuneParam(6, 'dc_accel', '加速度', 0.5, 15.0, 4.0),
+  TuneParam(6, 'dc_chmin', '变向间隔(秒)', 0.1, 3.0, 0.6),
+  TuneParam(6, 'dc_chrange', '变向浮动(秒)', 0.0, 3.0, 0.9),
   // STRAFE — REACTIVE's orbiting pill, but the player moves too. The bot keys
   // deliberately mirror the re_* names so _bp() can resolve either set from
   // one implementation; the mv_p* keys are the player's own movement.
-  TuneParam(7, 'mv_pspeed', 'PLAYER SPEED', 1.0, 10.0, 7.5),
-  TuneParam(7, 'mv_paccel', 'PLAYER ACCEL', 1.0, 20.0, 15.0),
-  TuneParam(7, 'mv_bound', 'MOVE RADIUS', 1.0, 8.0, 3.7),
-  TuneParam(7, 'mv_strafe', 'BOT STRAFE SPEED', 1.0, 12.0, 8.6),
-  TuneParam(7, 'mv_depth', 'BOT DEPTH SPEED', 0.0, 8.0, 5.0),
-  TuneParam(7, 'mv_chmin', 'CHANGE MIN (S)', 0.05, 1.5, 0.22),
-  TuneParam(7, 'mv_chrange', 'CHANGE SPREAD (S)', 0.0, 2.0, 0.35),
-  TuneParam(7, 'mv_accel', 'BOT ACCELERATION', 1.0, 15.0, 6.9),
-  TuneParam(7, 'mv_size', 'TARGET RADIUS', 0.1, 0.6, 0.4),
-  TuneParam(7, 'mv_height', 'TARGET HEIGHT', 0.4, 2.5, 1.25),
-  TuneParam(7, 'mv_room', 'ROOM SIZE', 6.0, 24.0, 14.0),
-  TuneParam(7, 'mv_distmin', 'MIN DISTANCE (≥ BOUND)', 2.0, 14.0, 6.0),
-  TuneParam(7, 'mv_distmax', 'MAX DISTANCE', 2.0, 18.0, 9.0),
+  TuneParam(7, 'mv_pspeed', '玩家速度', 1.0, 10.0, 7.5),
+  TuneParam(7, 'mv_paccel', '玩家加速', 1.0, 20.0, 15.0),
+  TuneParam(7, 'mv_bound', '移动半径', 1.0, 8.0, 3.7),
+  TuneParam(7, 'mv_strafe', '机器人横移速度', 1.0, 12.0, 8.6),
+  TuneParam(7, 'mv_depth', '机器人纵深速度', 0.0, 8.0, 5.0),
+  TuneParam(7, 'mv_chmin', '变向间隔(秒)', 0.05, 1.5, 0.22),
+  TuneParam(7, 'mv_chrange', '变向浮动(秒)', 0.0, 2.0, 0.35),
+  TuneParam(7, 'mv_accel', '机器人加速度', 1.0, 15.0, 6.9),
+  TuneParam(7, 'mv_size', '目标半径', 0.1, 0.6, 0.4),
+  TuneParam(7, 'mv_height', '目标高度', 0.4, 2.5, 1.25),
+  TuneParam(7, 'mv_room', '场地大小', 6.0, 24.0, 14.0),
+  TuneParam(7, 'mv_distmin', '最小距离(≥边界)', 2.0, 14.0, 6.0),
+  TuneParam(7, 'mv_distmax', '最大距离', 2.0, 18.0, 9.0),
   // SWITCH — three capsules at three elevations, each sliding left/right on
   // its own erratic schedule. Sizing defaults keep the lanes visually
   // separated and the bottom pill off the floor (kRoomFloor = -1.7):
   // spread + height + size = 1.2 + 0.28 + 0.22 = 1.7 exactly.
-  TuneParam(8, 'sw_speed', 'STRAFE SPEED', 1.0, 14.0, 5.0),
-  TuneParam(8, 'sw_accel', 'ACCELERATION', 1.0, 20.0, 5.9),
-  TuneParam(8, 'sw_chmin', 'CHANGE MIN (S)', 0.05, 1.5, 0.17),
-  TuneParam(8, 'sw_chrange', 'CHANGE SPREAD (S)', 0.0, 2.0, 0.3),
-  TuneParam(8, 'sw_size', 'TARGET RADIUS', 0.1, 0.6, 0.26),
-  TuneParam(8, 'sw_height', 'TARGET HEIGHT', 0.15, 1.0, 0.54),
-  TuneParam(8, 'sw_dist', 'DISTANCE', 4.0, 14.0, 7.5),
-  TuneParam(8, 'sw_spread', 'LANE SPACING', 0.4, 6.0, 4.0),
-  TuneParam(8, 'sw_width', 'TRAVEL WIDTH', 1.0, 7.0, 4.0),
-  TuneParam(8, 'sw_kill', 'KILL TIME (S)', 0.2, 3.0, 0.4),
-  TuneParam(8, 'sw_respawn', 'RESPAWN TIME (S)', 0.2, 3.0, 1.0),
+  TuneParam(8, 'sw_speed', '横移速度', 1.0, 14.0, 5.0),
+  TuneParam(8, 'sw_accel', '加速度', 1.0, 20.0, 5.9),
+  TuneParam(8, 'sw_chmin', '变向间隔(秒)', 0.05, 1.5, 0.17),
+  TuneParam(8, 'sw_chrange', '变向浮动(秒)', 0.0, 2.0, 0.3),
+  TuneParam(8, 'sw_size', '目标半径', 0.1, 0.6, 0.26),
+  TuneParam(8, 'sw_height', '目标高度', 0.15, 1.0, 0.54),
+  TuneParam(8, 'sw_dist', '距离', 4.0, 14.0, 7.5),
+  TuneParam(8, 'sw_spread', '轨道间距', 0.4, 6.0, 4.0),
+  TuneParam(8, 'sw_width', '移动宽度', 1.0, 7.0, 4.0),
+  TuneParam(8, 'sw_kill', '击破时间(秒)', 0.2, 3.0, 0.4),
+  TuneParam(8, 'sw_respawn', '重生时间(秒)', 0.2, 3.0, 1.0),
 ];
 
 final Map<String, double> kTuneDefaults = {
@@ -788,28 +779,28 @@ class Rank {
 }
 
 const List<Rank> kRanks = [
-  Rank('BRONZE', 20, Color(0xFFCD7F32),
-      'Just starting out. Aim is mostly hope at this stage.'),
-  Rank('SILVER', 40, Color(0xFFC8CDD4),
-      'You hit targets... eventually. A long road ahead.'),
-  Rank('GOLD', 62, Color(0xFFFFD24A),
-      'Average phone-gamer aim. Functional, nothing more.'),
-  Rank('PLATINUM', 88, Color(0xFF5CE1E6),
-      'Slightly above average. The real grind starts here.'),
-  Rank('DIAMOND', 118, Color(0xFFB9E8FF),
-      "Decent. But 'good' is still a few tiers up."),
-  Rank('EMERALD', 152, Color(0xFF2ECC71),
-      'The dedicated grinder. Training is paying off — top ~10% territory.'),
-  Rank('RUBY', 190, Color(0xFFE0356F),
-      'Semi-competitive mechanics. Flicks and tracking are second nature.'),
-  Rank('MASTER', 235, Color(0xFFB57BFF),
-      'Elite. Tournament-grade aim under full pressure.'),
-  Rank('GRANDMASTER', 290, Color(0xFFFF5C5C),
-      'Feared. Among the best aimers on mobile, period.'),
-  Rank('ASTRA', 350, Color(0xFF8FD0FF),
-      "Approaching the human ceiling. Reflexes most people can't comprehend."),
-  Rank('CELESTIAL', 400, Color(0xFFEFFBFF),
-      'The summit. A handful of humans on Earth. Prove it.'),
+  Rank('青铜', 20, Color(0xFFCD7F32),
+      '刚起步，这个阶段准全靠信仰。'),
+  Rank('白银', 40, Color(0xFFC8CDD4),
+      '总能打中几个……路还很长。'),
+  Rank('黄金', 62, Color(0xFFFFD24A),
+      '普通手机玩家水平，能用而已。'),
+  Rank('铂金', 88, Color(0xFF5CE1E6),
+      '略高于平均，真正的练习从这里开始。'),
+  Rank('钻石', 118, Color(0xFFB9E8FF),
+      '不错，但离「强」还差几个段位。'),
+  Rank('翡翠', 152, Color(0xFF2ECC71),
+      '坚持训练已有回报，跻身前 10%。'),
+  Rank('红宝石', 190, Color(0xFFE0356F),
+      '半竞技水准，甩枪与跟枪已成本能。'),
+  Rank('大师', 235, Color(0xFFB57BFF),
+      '精英级，满压力下仍有赛事级枪法。'),
+  Rank('宗师', 290, Color(0xFFFF5C5C),
+      '令人畏惧，移动端顶尖瞄准者之一。'),
+  Rank('星耀', 350, Color(0xFF8FD0FF),
+      '逼近人类极限，多数人无法理解的反应速度。'),
+  Rank('王者', 400, Color(0xFFEFFBFF),
+      '巅峰，全球屈指可数。来证明吧。'),
 ];
 
 // ---------------------------------------------------------------------------
@@ -2480,14 +2471,14 @@ class _GameScreenState extends State<GameScreen>
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text('PAUSED', style: _fgStyle(24, spacing: 8)),
+                    Text('已暂停', style: _fgStyle(24, spacing: 8)),
                     const SizedBox(height: 28),
                     SizedBox(
                       width: 240,
                       child: OutlinedButton(
                         style: _buttonStyle(),
                         onPressed: () => _setPaused(false),
-                        child: const Text('RESUME'),
+                        child: const Text('继续'),
                       ),
                     ),
                     const SizedBox(height: 16),
@@ -2496,7 +2487,7 @@ class _GameScreenState extends State<GameScreen>
                       child: OutlinedButton(
                         style: _buttonStyle(),
                         onPressed: widget.onRestart,
-                        child: const Text('RESTART'),
+                        child: const Text('重开'),
                       ),
                     ),
                     const SizedBox(height: 16),
@@ -2505,7 +2496,7 @@ class _GameScreenState extends State<GameScreen>
                       child: OutlinedButton(
                         style: _buttonStyle(),
                         onPressed: widget.onQuit,
-                        child: const Text('MENU'),
+                        child: const Text('菜单'),
                       ),
                     ),
                   ],
@@ -3104,7 +3095,7 @@ class _GamePainter extends CustomPainter {
     }
 
     if (!game.started) {
-      final TextPainter tp = _promptText.of('PRESS FIRE TO START');
+      final TextPainter tp = _promptText.of('点击开火键开始');
       tp.paint(canvas, Offset(cx - tp.width / 2, cy - tp.height / 2 - 70));
     }
 
@@ -3229,7 +3220,7 @@ ButtonStyle _buttonStyle() => OutlinedButton.styleFrom(
 TextStyle _fgStyle(double size,
         {FontWeight weight = FontWeight.w600, double spacing = 2}) =>
     TextStyle(
-      fontFamily: 'Rajdhani',
+      fontFamily: 'Noto Sans CJK SC',
       color: kUiText,
       fontSize: size,
       fontWeight: weight,
@@ -3304,7 +3295,7 @@ class _MenuScreen extends StatelessWidget {
                   colors: [Color(0xFFEAFFF8), kMint, kCyan],
                   stops: [0, .6, 1],
                 ).createShader(r),
-                child: Text('AIM RANKED',
+                child: Text('瞄准排位',
                     style: uiDisplay(50,
                         color: const Color(0xFFFFFFFF), track: 0.06)),
               ),
@@ -3318,7 +3309,7 @@ class _MenuScreen extends StatelessWidget {
                     RankBadge(rank: topRank, size: 20),
                     const SizedBox(width: 10),
                   ],
-                  Text(topRank?.name ?? 'UNRANKED',
+                  Text(topRank?.name ?? '不计段位',
                       style: uiLabel(15,
                           color: rankColor,
                           track: 0.4,
@@ -3329,7 +3320,7 @@ class _MenuScreen extends StatelessWidget {
               ),
               const SizedBox(height: 28),
               _GradientButton(
-                  label: 'PLAY',
+                  label: '开始训练',
                   onTap: onPlay,
                   width: 330,
                   height: 64,
@@ -3338,13 +3329,13 @@ class _MenuScreen extends StatelessWidget {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  _navButton('PROFILE', onProfile),
+                  _navButton('个人资料', onProfile),
                   const SizedBox(width: 10),
-                  _navButton('RANKS', onRanks),
+                  _navButton('段位', onRanks),
                   const SizedBox(width: 10),
-                  _navButton('TUNING', onTuning),
+                  _navButton('靶机调参', onTuning),
                   const SizedBox(width: 10),
-                  _navButton('SETTINGS', onSettings),
+                  _navButton('设置', onSettings),
                 ],
               ),
               const SizedBox(height: 12),
@@ -3376,7 +3367,7 @@ class _PlayScreen extends StatelessWidget {
     return SafeArea(
       child: Column(
         children: [
-          _settingsHeader('PLAY', onBack),
+          _settingsHeader('开始训练', onBack),
           Expanded(
             child: SingleChildScrollView(
               child: Center(
@@ -3440,7 +3431,7 @@ class _PlayScreen extends StatelessWidget {
                                 style: uiDisplay(22, track: 0.05)),
                           ),
                           const SizedBox(width: 12),
-                          _Chip(click ? 'CLICK' : 'TRACK', color: accent),
+                          _Chip(click ? '点击' : '追踪', color: accent),
                         ],
                       ),
                       const SizedBox(height: 6),
@@ -3458,7 +3449,7 @@ class _PlayScreen extends StatelessWidget {
                           const SizedBox(width: 10),
                           Text('$best', style: uiMono(15)),
                           const SizedBox(width: 6),
-                          Text('BEST',
+                          Text('最佳',
                               style: uiLabel(11, color: kUiDim, track: 0.22)),
                         ],
                       ),
@@ -3566,7 +3557,7 @@ class _TuningScreenState extends State<_TuningScreen> {
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 child: Text(
-                  'RESET',
+                  '重置',
                   style: uiLabel(11,
                       color: isDefault ? kFg.withValues(alpha: .3) : kMag,
                       track: 0.2,
@@ -3588,7 +3579,7 @@ class _TuningScreenState extends State<_TuningScreen> {
     return SafeArea(
       child: Column(
         children: [
-          _settingsHeader('TUNING', widget.onBack),
+          _settingsHeader('靶机调参', widget.onBack),
           Expanded(
             child: SingleChildScrollView(
               child: Center(
@@ -3599,19 +3590,18 @@ class _TuningScreenState extends State<_TuningScreen> {
                       Padding(
                         padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
                         child: Text(
-                          'Scores only count toward your rank at default '
-                          'values. Custom tuning is for practice.',
+                          '仅默认参数下的成绩计入段位，自定义调参仅供练习。',
                           textAlign: TextAlign.center,
                           style: uiLabel(12, color: kMag, track: 0.14),
                         ),
                       ),
-                      _group('FLOAT 360', 1),
-                      _group('REACTIVE', 2),
-                      _group('REFLEX 360', 4),
-                      _group('WIGGLE', 5),
-                      _group('DYNAMIC', 6),
-                      _group('STRAFE', 7),
-                      _group('SWITCH', 8),
+                      _group('360°漫游', 1),
+                      _group('横移反应', 2),
+                      _group('360°瞬移', 4),
+                      _group('微动追踪', 5),
+                      _group('移动方块', 6),
+                      _group('走位对枪', 7),
+                      _group('三轨切换', 8),
                       const SizedBox(height: 14),
                       TextButton(
                         onPressed: () {
@@ -3622,7 +3612,7 @@ class _TuningScreenState extends State<_TuningScreen> {
                           });
                           widget.onChanged();
                         },
-                        child: Text('RESET ALL SCENARIOS',
+                        child: Text('重置全部场景',
                             style: _fgStyle(13,
                                 weight: FontWeight.w500, spacing: 3)),
                       ),
@@ -3676,16 +3666,16 @@ class _SettingsScreen extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               const SizedBox(height: 16),
-              Text('SETTINGS', style: _fgStyle(24, spacing: 8)),
+              Text('设置', style: _fgStyle(24, spacing: 8)),
               const SizedBox(height: 22),
-              section('CROSSHAIR', onCrosshair),
-              section('COLORS', onColors),
-              section('HUD', onHud),
-              section('GENERAL', onGeneral),
+              section('准星', onCrosshair),
+              section('配色', onColors),
+              section('界面布局', onHud),
+              section('通用', onGeneral),
               const SizedBox(height: 6),
               TextButton(
                 onPressed: onBack,
-                child: Text('BACK',
+                child: Text('返回',
                     style: _fgStyle(14, weight: FontWeight.w500, spacing: 4)),
               ),
               const SizedBox(height: 16),
@@ -3751,7 +3741,7 @@ Widget _settingsToggleRow(String label, bool value, VoidCallback onTap) {
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         _settingsLabel(label),
-        _settingsChoice(value ? 'ON' : 'OFF', value, onTap),
+        _settingsChoice(value ? 'ON' : '关', value, onTap),
       ],
     ),
   );
@@ -3856,7 +3846,7 @@ class _CrosshairSettingsScreen extends StatelessWidget {
     return SafeArea(
       child: Column(
         children: [
-          _settingsHeader('CROSSHAIR', onBack),
+          _settingsHeader('准星', onBack),
           // Preview stays pinned while the controls scroll beneath it.
           Container(
             width: 220,
@@ -3887,30 +3877,30 @@ class _CrosshairSettingsScreen extends StatelessWidget {
                   child: Column(
                     children: [
                       _settingsSliderRow(
-                          'SCALE', '${(s.crosshairScale * 100).round()}%'),
+                          '缩放', '${(s.crosshairScale * 100).round()}%'),
                       _settingsSlider(s.crosshairScale, 0.5, 2.5, (v) {
                         s.crosshairScale = v;
                         onChanged();
                       }),
                       _settingsSliderRow(
-                          'CENTER DOT SIZE', s.crosshairDot.toStringAsFixed(1)),
+                          '中心点大小', s.crosshairDot.toStringAsFixed(1)),
                       _settingsSlider(s.crosshairDot, 0, 8, (v) {
                         s.crosshairDot = v;
                         onChanged();
                       }),
                       _settingsSliderRow(
-                          'LENGTH', s.crosshairLength.toStringAsFixed(0)),
+                          '长度', s.crosshairLength.toStringAsFixed(0)),
                       _settingsSlider(s.crosshairLength, 0, 30, (v) {
                         s.crosshairLength = v;
                         onChanged();
                       }),
                       _settingsSliderRow(
-                          'WIDTH', s.crosshairWidth.toStringAsFixed(1)),
+                          '宽度', s.crosshairWidth.toStringAsFixed(1)),
                       _settingsSlider(s.crosshairWidth, 1, 8, (v) {
                         s.crosshairWidth = v;
                         onChanged();
                       }),
-                      _settingsSliderRow('BORDER THICKNESS',
+                      _settingsSliderRow('描边粗细',
                           s.crosshairBorder.toStringAsFixed(1)),
                       _settingsSlider(s.crosshairBorder, 0, 4, (v) {
                         s.crosshairBorder = v;
@@ -3918,7 +3908,7 @@ class _CrosshairSettingsScreen extends StatelessWidget {
                       }),
                       const SizedBox(height: 12),
                       _RgbPicker(
-                        label: 'CROSSHAIR COLOR',
+                        label: '准星颜色',
                         color: s.crosshairColor,
                         onPick: (c) {
                           s.crosshairColor = c;
@@ -3927,7 +3917,7 @@ class _CrosshairSettingsScreen extends StatelessWidget {
                       ),
                       const SizedBox(height: 16),
                       _RgbPicker(
-                        label: 'BORDER COLOR',
+                        label: '描边颜色',
                         color: s.crosshairBorderColor,
                         onPick: (c) {
                           s.crosshairBorderColor = c;
@@ -3965,7 +3955,7 @@ class _ColorsSettingsScreen extends StatelessWidget {
     return SafeArea(
       child: Column(
         children: [
-          _settingsHeader('COLORS', onBack),
+          _settingsHeader('配色', onBack),
           Expanded(
             child: SingleChildScrollView(
               child: Center(
@@ -3975,7 +3965,7 @@ class _ColorsSettingsScreen extends StatelessWidget {
                     children: [
                       const SizedBox(height: 8),
                       _RgbPicker(
-                        label: 'TARGET COLOR',
+                        label: '目标颜色',
                         color: s.targetColor,
                         onPick: (c) {
                           s.targetColor = c;
@@ -3984,7 +3974,7 @@ class _ColorsSettingsScreen extends StatelessWidget {
                       ),
                       const SizedBox(height: 16),
                       _RgbPicker(
-                        label: 'ARENA BACKGROUND',
+                        label: '场地背景',
                         color: s.arenaBg,
                         onPick: (c) {
                           s.arenaBg = c;
@@ -3993,7 +3983,7 @@ class _ColorsSettingsScreen extends StatelessWidget {
                       ),
                       const SizedBox(height: 16),
                       _RgbPicker(
-                        label: 'ARENA ACCENT',
+                        label: '场地强调色',
                         color: s.arenaAccent,
                         onPick: (c) {
                           s.arenaAccent = c;
@@ -4031,7 +4021,7 @@ class _GeneralSettingsScreen extends StatelessWidget {
     return SafeArea(
       child: Column(
         children: [
-          _settingsHeader('GENERAL', onBack),
+          _settingsHeader('通用', onBack),
           Expanded(
             child: SingleChildScrollView(
               child: Center(
@@ -4041,18 +4031,18 @@ class _GeneralSettingsScreen extends StatelessWidget {
                     children: [
                       const SizedBox(height: 8),
                       _settingsSliderRow(
-                          'SENSITIVITY', '${s.sensitivity.toStringAsFixed(1)}X'),
+                          '灵敏度', '${s.sensitivity.toStringAsFixed(1)}X'),
                       _settingsSlider(s.sensitivity, 0.4, 2.4, (v) {
                         s.sensitivity = v;
                         onChanged();
                       }),
-                      _settingsSliderRow('FOV', '${s.fov.round()}°'),
+                      _settingsSliderRow('视野角', '${s.fov.round()}°'),
                       _settingsSlider(s.fov, 40, 120, (v) {
                         s.fov = v;
                         onChanged();
                       }),
                       _settingsSliderRow(
-                          'SFX VOLUME', '${(s.volume * 100).round()}%'),
+                          '音效音量', '${(s.volume * 100).round()}%'),
                       _settingsSlider(s.volume, 0.0, 1.0, (v) {
                         s.volume = v;
                         onChanged();
@@ -4062,7 +4052,7 @@ class _GeneralSettingsScreen extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(horizontal: 24),
                         child: Align(
                           alignment: Alignment.centerLeft,
-                          child: _settingsLabel('GYROSCOPE'),
+                          child: _settingsLabel('陀螺仪'),
                         ),
                       ),
                       const SizedBox(height: 10),
@@ -4075,9 +4065,9 @@ class _GeneralSettingsScreen extends StatelessWidget {
                             runSpacing: 10,
                             children: [
                               for (final (int mode, String label) in const [
-                                (kGyroOff, 'OFF'),
-                                (kGyroAlways, 'ALWAYS'),
-                                (kGyroWhileFiring, 'WHILE FIRING'),
+                                (kGyroOff, '关'),
+                                (kGyroAlways, '始终开启'),
+                                (kGyroWhileFiring, '仅开火时'),
                               ])
                                 _settingsChoice(label, s.gyroMode == mode, () {
                                   s.gyroMode = mode;
@@ -4089,26 +4079,26 @@ class _GeneralSettingsScreen extends StatelessWidget {
                       ),
                       if (s.gyroMode != kGyroOff) ...[
                         const SizedBox(height: 14),
-                        _settingsSliderRow('GYRO HORIZONTAL',
+                        _settingsSliderRow('陀螺仪水平',
                             '${s.gyroSensX.toStringAsFixed(1)}X'),
                         _settingsSlider(s.gyroSensX, 0.2, 5.0, (v) {
                           s.gyroSensX = v;
                           onChanged();
                         }),
-                        _settingsSliderRow('GYRO VERTICAL',
+                        _settingsSliderRow('陀螺仪垂直',
                             '${s.gyroSensY.toStringAsFixed(1)}X'),
                         _settingsSlider(s.gyroSensY, 0.2, 5.0, (v) {
                           s.gyroSensY = v;
                           onChanged();
                         }),
                         const SizedBox(height: 6),
-                        _settingsToggleRow('INVERT HORIZONTAL', s.gyroInvertX,
+                        _settingsToggleRow('水平反转', s.gyroInvertX,
                             () {
                           s.gyroInvertX = !s.gyroInvertX;
                           onChanged();
                         }),
                         const SizedBox(height: 10),
-                        _settingsToggleRow('INVERT VERTICAL', s.gyroInvertY, () {
+                        _settingsToggleRow('垂直反转', s.gyroInvertY, () {
                           s.gyroInvertY = !s.gyroInvertY;
                           onChanged();
                         }),
@@ -4118,7 +4108,7 @@ class _GeneralSettingsScreen extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(horizontal: 24),
                         child: Align(
                           alignment: Alignment.centerLeft,
-                          child: _settingsLabel('FPS LIMIT'),
+                          child: _settingsLabel('帧率上限'),
                         ),
                       ),
                       const SizedBox(height: 10),
@@ -4130,7 +4120,7 @@ class _GeneralSettingsScreen extends StatelessWidget {
                           children: [
                             for (final int hz in const [0, 60, 90, 120, 144, 240])
                               _settingsChoice(
-                                  hz == 0 ? 'OFF' : '$hz', s.fpsLimit == hz, () {
+                                  hz == 0 ? '关' : '$hz', s.fpsLimit == hz, () {
                                 s.fpsLimit = hz;
                                 onChanged();
                               }),
@@ -4138,7 +4128,7 @@ class _GeneralSettingsScreen extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 20),
-                      _settingsToggleRow('FPS COUNTER', s.showFps, () {
+                      _settingsToggleRow('帧率显示', s.showFps, () {
                         s.showFps = !s.showFps;
                         onChanged();
                       }),
@@ -4271,19 +4261,19 @@ class _HudEditScreenState extends State<_HudEditScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               const SizedBox(height: 16),
-              Text('CUSTOMISE HUD', style: _fgStyle(18, spacing: 6)),
+              Text('自定义布局', style: _fgStyle(18, spacing: 6)),
               const SizedBox(height: 6),
-              Text('DRAG THE CONTROLS TO MOVE THEM',
+              Text('拖动控件调整位置',
                   style: _fgStyle(11, weight: FontWeight.w400, spacing: 2)),
               const SizedBox(height: 12),
-              _sliderRow('FIRE SIZE', '${(s.fireScale * 100).round()}%',
+              _sliderRow('开火键大小', '${(s.fireScale * 100).round()}%',
                   s.fireScale, 0.6, 1.8, (v) => s.fireScale = v),
-              _sliderRow('FIRE OPACITY', '${(s.fireOpacity * 100).round()}%',
+              _sliderRow('开火键透明度', '${(s.fireOpacity * 100).round()}%',
                   s.fireOpacity, 0.0, 1.0, (v) => s.fireOpacity = v),
-              _sliderRow('STICK SIZE', '${(s.stickScale * 100).round()}%',
+              _sliderRow('摇杆大小', '${(s.stickScale * 100).round()}%',
                   s.stickScale, 0.6, 1.8, (v) => s.stickScale = v),
               _sliderRow(
-                  'STICK OPACITY',
+                  '摇杆透明度',
                   '${(s.stickOpacity * 100).round()}%',
                   s.stickOpacity,
                   0.0,
@@ -4307,14 +4297,14 @@ class _HudEditScreenState extends State<_HudEditScreen> {
                       });
                       widget.onChanged();
                     },
-                    child: Text('RESET',
+                    child: Text('重置',
                         style:
                             _fgStyle(13, weight: FontWeight.w500, spacing: 4)),
                   ),
                   const SizedBox(width: 24),
                   TextButton(
                     onPressed: widget.onBack,
-                    child: Text('DONE',
+                    child: Text('完成',
                         style:
                             _fgStyle(13, weight: FontWeight.w500, spacing: 4)),
                   ),
@@ -4429,7 +4419,7 @@ class _ResultsScreen extends StatelessWidget {
                       gradient: LinearGradient(
                           colors: [Color(0xFFFFC83D), Color(0xFFFF8A3D)]),
                     ),
-                    child: Text('★ NEW BEST',
+                    child: Text('★ 新纪录',
                         style: uiDisplay(15,
                             color: const Color(0xFF1A0C12), track: 0.16)),
                   ),
@@ -4443,12 +4433,12 @@ class _ResultsScreen extends StatelessWidget {
                       border: Border.all(color: kMag, width: 1.4),
                       color: kMag.withValues(alpha: 0.12),
                     ),
-                    child: Text('⚠ CUSTOM TUNING · NOT RANKED',
+                    child: Text('⚠ 自定义调参 · 不计段位',
                         style: uiDisplay(14, color: kMag, track: 0.16)),
                   ),
                 )
               else
-                Text('ROUND OVER',
+                Text('本局结束',
                     style: uiDisplay(18, color: kUiDim, track: 0.2)),
               const SizedBox(height: 18),
               Row(
@@ -4473,7 +4463,7 @@ class _ResultsScreen extends StatelessWidget {
                                   weight: FontWeight.w800)),
                         ),
                       ),
-                      Text('SCORE', style: uiLabel(13, color: kUiDim, track: 0.5)),
+                      Text('得分', style: uiLabel(13, color: kUiDim, track: 0.5)),
                     ],
                   ),
                   const SizedBox(width: 34),
@@ -4491,7 +4481,7 @@ class _ResultsScreen extends StatelessWidget {
                       children: [
                         RankBadge(rank: rank, size: 92),
                         const SizedBox(height: 8),
-                        Text(rank?.name ?? 'UNRANKED',
+                        Text(rank?.name ?? '不计段位',
                             style: uiLabel(16,
                                 color: rankColor,
                                 track: 0.28,
@@ -4503,33 +4493,33 @@ class _ResultsScreen extends StatelessWidget {
               ),
               if (!ranked) ...[
                 const SizedBox(height: 10),
-                Text('RESET TUNING TO DEFAULT TO RANK THIS MODE',
+                Text('将调参恢复默认即可计入此模式段位',
                     style: uiLabel(12, color: kMag, track: 0.22)),
               ] else if (next != null) ...[
                 const SizedBox(height: 10),
-                Text('NEXT: ${next.name} AT ${next.threshold}',
+                Text('下一级：${next.name}（${next.threshold} 分）',
                     style: uiLabel(12, color: kUiDim, track: 0.22)),
               ],
               const SizedBox(height: 22),
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  _statTile('HITS', '${stats.hits}', kUiText),
+                  _statTile('命中', '${stats.hits}', kUiText),
                   const SizedBox(width: 12),
-                  _statTile('ACCURACY',
+                  _statTile('命中率',
                       '${(stats.accuracy * 100).toStringAsFixed(0)}%', kCyan),
                   const SizedBox(width: 12),
-                  _statTile('AVG MS', stats.avgKillMs.toStringAsFixed(0), kMag),
+                  _statTile('平均毫秒', stats.avgKillMs.toStringAsFixed(0), kMag),
                 ],
               ),
               const SizedBox(height: 24),
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  _GhostButton(label: 'MENU', onTap: onMenu, width: 170),
+                  _GhostButton(label: '菜单', onTap: onMenu, width: 170),
                   const SizedBox(width: 16),
                   _GradientButton(
-                      label: 'RETRY',
+                      label: '再来一局',
                       onTap: onReplay,
                       width: 200,
                       height: 56,
@@ -4581,7 +4571,7 @@ class _RanksScreen extends StatelessWidget {
     return SafeArea(
       child: Column(
         children: [
-          _settingsHeader('RANKS', onBack),
+          _settingsHeader('段位', onBack),
           Expanded(
             child: SingleChildScrollView(
               child: Center(
@@ -4638,7 +4628,7 @@ class _RanksScreen extends StatelessWidget {
                         style: _fgStyle(12, weight: FontWeight.w400)),
                     if (isCurrent) ...[
                       const Spacer(),
-                      Text('YOU',
+                      Text('你',
                           style: TextStyle(
                             color: r.color,
                             fontSize: 11,
@@ -4680,7 +4670,7 @@ class _ProfileScreen extends StatelessWidget {
     return SafeArea(
       child: Column(
         children: [
-          _settingsHeader('PROFILE', onBack),
+          _settingsHeader('个人资料', onBack),
           Expanded(
             child: SingleChildScrollView(
               child: Center(
@@ -4724,7 +4714,7 @@ class _ProfileScreen extends StatelessWidget {
                 Text(kScenarios[i], style: _fgStyle(18, spacing: 5)),
                 const SizedBox(height: 4),
                 Text(
-                  rank?.name ?? 'UNRANKED',
+                  rank?.name ?? '不计段位',
                   style: TextStyle(
                     color: rank?.color ?? kFg.withValues(alpha: .5),
                     fontSize: 14,
@@ -4735,8 +4725,8 @@ class _ProfileScreen extends StatelessWidget {
                 const SizedBox(height: 4),
                 Text(
                   next == null
-                      ? 'BEST $best — TOP RANK'
-                      : 'BEST $best — NEXT ${next.name} AT ${next.threshold}',
+                      ? '最佳 $best — 已达最高段位'
+                      : '最佳 $best — 距 ${next.name} 还差 ${next.threshold - best} 分',
                   style: _fgStyle(11, weight: FontWeight.w400, spacing: 2),
                 ),
               ],
