@@ -277,6 +277,16 @@ class _BackdropPainter extends CustomPainter {
 
 // Gameplay tuning.
 const double kRoundSeconds = 60;
+// 无畏契约手游：固定速度模式，水平灵敏度刻度 1-300（官方上限 300）。
+// 标定：手游默认 TouchNoSight 实际存储值 1.22（UI 显示 122），
+// 以「灵敏度 122 时，从屏幕中央滑到边缘（约短边 0.5 倍）转 180°」为基准：
+//   rad / logical px = pi / (0.5 * shortestSide * sens / 122)
+// 与手游社区通用的「滑到屏幕边缘刚好半周」验证法一致。
+const double kMobileSensDefault = 122.0;
+const double kMobileSensMax = 300.0;
+const double kMobilePxPerTurn180 = 0.5;  // 中央→边缘的屏高比例
+// 手游陀螺仪默认 GyroNoSight 存储 0.96（UI 显示 96），96 = 1:1 自然倾斜。
+const double kMobileGyroDefault = 96.0;
 const int kMaxTargets = 3;
 const int kBardCount = 4; // BARDPILL: four small spheres on one wall
 const double kGrowTime = 0.1;
@@ -533,14 +543,15 @@ class AppSettings {
   double crosshairWidth = 2.5; // stroke width of the 4 lines (px)
   double crosshairBorder = 0; // outline thickness (px); 0 removes it
   Color crosshairBorderColor = const Color(0xFF000000);
-  double sensitivity = 1.0;
+  double sensitivity = kMobileSensDefault; // 无畏契约手游水平灵敏度 1-300
   double fov = 50; // degrees across the screen's shortest side
+  bool endlessMode = false; // 无限时间练习模式（不计排位）
 
   // Gyro aim. Sensitivity 1.0 is "natural": turning the phone 30° turns the
   // camera 30°.
   int gyroMode = kGyroOff;
-  double gyroSensX = 1.0;
-  double gyroSensY = 1.0;
+  double gyroSensX = kMobileGyroDefault;
+  double gyroSensY = kMobileGyroDefault;
   bool gyroInvertX = false;
   bool gyroInvertY = false;
 
@@ -579,11 +590,25 @@ class AppSettings {
     crosshairBorder = prefs.getDouble('crosshair_border') ?? 0;
     crosshairBorderColor =
         Color(prefs.getInt('crosshair_border_color') ?? 0xFF000000);
-    sensitivity = prefs.getDouble('sensitivity') ?? 1.0;
+    sensitivity = prefs.getDouble('sensitivity') ?? kMobileSensDefault;
+    // 旧版存档是 0.4-4.8 的通用倍率；升级到手游 1-300 刻度时按等效手感迁移一次。
+    final int sensVersion = prefs.getInt('sens_scale_version') ?? 1;
+    if (sensVersion < 2) {
+      if (sensitivity <= 6.0) {
+        sensitivity = sensitivity * kMobileSensDefault;
+      }
+      sensitivity = sensitivity.clamp(1.0, kMobileSensMax);
+    }
     fov = prefs.getDouble('fov') ?? 50;
     gyroMode = prefs.getInt('gyro_mode') ?? kGyroOff;
-    gyroSensX = prefs.getDouble('gyro_sens_x') ?? 1.0;
-    gyroSensY = prefs.getDouble('gyro_sens_y') ?? 1.0;
+    gyroSensX = prefs.getDouble('gyro_sens_x') ?? kMobileGyroDefault * 2.0 / 2.0;
+    gyroSensY = prefs.getDouble('gyro_sens_y') ?? kMobileGyroDefault;
+    if (sensVersion < 2) {
+      gyroSensX = (gyroSensX <= 10.0 ? gyroSensX * kMobileGyroDefault : gyroSensX)
+          .clamp(1.0, kMobileSensMax);
+      gyroSensY = (gyroSensY <= 10.0 ? gyroSensY * kMobileGyroDefault : gyroSensY)
+          .clamp(1.0, kMobileSensMax);
+    }
     gyroInvertX = prefs.getBool('gyro_invert_x') ?? false;
     gyroInvertY = prefs.getBool('gyro_invert_y') ?? false;
     fireX = prefs.getDouble('fire_x') ?? -1;
@@ -616,6 +641,7 @@ class AppSettings {
     await prefs.setInt(
         'crosshair_border_color', crosshairBorderColor.toARGB32());
     await prefs.setDouble('sensitivity', sensitivity);
+    await prefs.setInt('sens_scale_version', 2);
     await prefs.setDouble('fov', fov);
     await prefs.setInt('gyro_mode', gyroMode);
     await prefs.setDouble('gyro_sens_x', gyroSensX);
@@ -1108,7 +1134,14 @@ class _HomeFlowState extends State<HomeFlow> {
     final Widget content = switch (_screen) {
         _Screen.menu => _MenuScreen(
             topRank: rankFor(_bests.values.fold(0, (a, b) => math.max(a, b))),
-            onPlay: () => setState(() => _screen = _Screen.play),
+            onPlay: () => setState(() {
+              _settings.endlessMode = false;
+              _screen = _Screen.play;
+            }),
+            onEndless: () => setState(() {
+              _settings.endlessMode = true;
+              _screen = _Screen.play;
+            }),
             onTuning: () => setState(() => _screen = _Screen.tuning),
             onProfile: () => setState(() => _screen = _Screen.profile),
             onRanks: () => setState(() => _screen = _Screen.ranks),
@@ -1116,6 +1149,7 @@ class _HomeFlowState extends State<HomeFlow> {
           ),
         _Screen.play => _PlayScreen(
             bests: _bests,
+            endless: _settings.endlessMode,
             onPick: (i) => setState(() {
               _scenario = i;
               _round++;
@@ -1243,6 +1277,7 @@ class GameEngine extends ChangeNotifier {
 
   RoundStats stats = RoundStats();
   double clock = 0; // seconds since the round began
+  bool endless = false; // no 60s cutoff; practice until manual exit
   bool started = false; // round begins on the first FIRE press
   bool running = true;
   bool paused = false;
@@ -1443,7 +1478,7 @@ class GameEngine extends ChangeNotifier {
   double fps = 0; // smoothed, fed by the ticker from raw frame deltas
 
   double get timeLeft =>
-      (kRoundSeconds - clock).clamp(0, kRoundSeconds).toDouble();
+      endless ? double.infinity : (kRoundSeconds - clock).clamp(0, kRoundSeconds).toDouble();
 
   double get focal =>
       arena.shortestSide * 0.5 / math.tan(fov * math.pi / 360);
@@ -1484,9 +1519,13 @@ class GameEngine extends ChangeNotifier {
 
   void look(Offset delta) {
     if (!running || paused) return;
-    final double s = kLookSens * sensitivity;
+    // 固定速度 1:1 映射：灵敏度 40 时，滑过 0.5×屏幕短边 = 180°。
+    // 竖向按手游垂直灵敏度惯例取水平 0.8 倍，避免抬枪过头。
+    final double px = arena.shortestSide > 0 ? arena.shortestSide : 720.0;
+    final double base = math.pi / (kMobilePxPerTurn180 * px * kMobileSensDefault);
+    final double s = base * sensitivity.clamp(1.0, kMobileSensMax);
     yaw += delta.dx * s;
-    pitch = (pitch - delta.dy * s).clamp(-kPitchLimit, kPitchLimit);
+    pitch = (pitch - delta.dy * s * 0.8).clamp(-kPitchLimit, kPitchLimit);
     notifyListeners();
   }
 
@@ -1567,7 +1606,7 @@ class GameEngine extends ChangeNotifier {
         shoot();
       }
     }
-    if (clock >= kRoundSeconds) {
+    if (!endless && clock >= kRoundSeconds) {
       running = false;
       onFinished(stats);
     }
@@ -2306,6 +2345,7 @@ class _GameScreenState extends State<GameScreen>
     _game = GameEngine(onFinished: widget.onFinished)
       ..scenario = widget.scenario
       ..sensitivity = widget.settings.sensitivity
+      ..endless = widget.settings.endlessMode
       ..fov = widget.settings.fov
       ..fireXNorm = widget.settings.fireX
       ..fireYNorm = widget.settings.fireY
@@ -2333,7 +2373,9 @@ class _GameScreenState extends State<GameScreen>
         _gyro.filter.reset();
         return;
       }
-      _game.turn(dYaw * sx, dPitch * sy);
+      final double gx = sx / kMobileGyroDefault;
+      final double gy = sy / kMobileGyroDefault;
+      _game.turn(dYaw * gx, dPitch * gy);
     });
   }
 
@@ -3145,11 +3187,18 @@ class _GamePainter extends CustomPainter {
     }
 
     // HUD: time bar, score top-left, clock top-center, pause top-right.
-    final double frac = game.timeLeft / kRoundSeconds;
-    canvas.drawRect(Rect.fromLTWH(0, 0, size.width * frac, 4), _accentFill);
     final TextPainter score = _scoreText.of('${game.stats.score}');
     score.paint(canvas, const Offset(20, 18));
-    final TextPainter time = _timeText.of(game.timeLeft.ceil().toString());
+    final String clockText;
+    if (game.endless) {
+      final int secs = game.clock.floor();
+      clockText = '∞ ${(secs ~/ 60).toString().padLeft(2, '0')}:${(secs % 60).toString().padLeft(2, '0')}';
+    } else {
+      final double frac = game.timeLeft / kRoundSeconds;
+      canvas.drawRect(Rect.fromLTWH(0, 0, size.width * frac, 4), _accentFill);
+      clockText = game.timeLeft.ceil().toString();
+    }
+    final TextPainter time = _timeText.of(clockText);
     time.paint(canvas, Offset((size.width - time.width) / 2, 18));
 
     _paintPauseButton(canvas);
@@ -3232,6 +3281,7 @@ class _MenuScreen extends StatelessWidget {
   const _MenuScreen({
     required this.topRank,
     required this.onPlay,
+    required this.onEndless,
     required this.onTuning,
     required this.onProfile,
     required this.onRanks,
@@ -3240,6 +3290,7 @@ class _MenuScreen extends StatelessWidget {
 
   final Rank? topRank;
   final VoidCallback onPlay;
+  final VoidCallback onEndless;
   final VoidCallback onTuning;
   final VoidCallback onProfile;
   final VoidCallback onRanks;
@@ -3325,6 +3376,13 @@ class _MenuScreen extends StatelessWidget {
                   width: 330,
                   height: 64,
                   fontSize: 22),
+              const SizedBox(height: 14),
+              _GradientButton(
+                  label: '无限时间练习',
+                  onTap: onEndless,
+                  width: 330,
+                  height: 54,
+                  fontSize: 18),
               const SizedBox(height: 22),
               Row(
                 mainAxisSize: MainAxisSize.min,
@@ -3354,11 +3412,13 @@ class _MenuScreen extends StatelessWidget {
 class _PlayScreen extends StatelessWidget {
   const _PlayScreen({
     required this.bests,
+    required this.endless,
     required this.onPick,
     required this.onBack,
   });
 
   final Map<int, int> bests;
+  final bool endless;
   final ValueChanged<int> onPick;
   final VoidCallback onBack;
 
@@ -3367,7 +3427,13 @@ class _PlayScreen extends StatelessWidget {
     return SafeArea(
       child: Column(
         children: [
-          _settingsHeader('开始训练', onBack),
+          _settingsHeader(endless ? '无限时间练习' : '开始训练', onBack),
+          if (endless)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text('不限时 · 不计入排位 · 暂停后回菜单结束',
+                  style: _fgStyle(12, weight: FontWeight.w400, spacing: 2)),
+            ),
           Expanded(
             child: SingleChildScrollView(
               child: Center(
@@ -4031,11 +4097,18 @@ class _GeneralSettingsScreen extends StatelessWidget {
                     children: [
                       const SizedBox(height: 8),
                       _settingsSliderRow(
-                          '灵敏度', '${s.sensitivity.toStringAsFixed(1)}X'),
-                      _settingsSlider(s.sensitivity, 0.4, 4.8, (v) {
-                        s.sensitivity = v;
+                          '无畏契约手游·水平灵敏度', '${s.sensitivity.round()} / 300'),
+                      _settingsSlider(s.sensitivity, 1, kMobileSensMax, (v) {
+                        s.sensitivity = v.roundToDouble();
                         onChanged();
                       }),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                        child: Text(
+                          '固定速度 1:1：水平 122（手游默认值）时中央滑到屏幕边缘约转 180°，与手游「固定速度」模式一致',
+                          style: _fgStyle(11, weight: FontWeight.w400, spacing: 1),
+                        ),
+                      ),
                       _settingsSliderRow('视野角', '${s.fov.round()}°'),
                       _settingsSlider(s.fov, 40, 120, (v) {
                         s.fov = v;
@@ -4080,15 +4153,15 @@ class _GeneralSettingsScreen extends StatelessWidget {
                       if (s.gyroMode != kGyroOff) ...[
                         const SizedBox(height: 14),
                         _settingsSliderRow('陀螺仪水平',
-                            '${s.gyroSensX.toStringAsFixed(1)}X'),
-                        _settingsSlider(s.gyroSensX, 0.2, 10.0, (v) {
-                          s.gyroSensX = v;
+                            '${s.gyroSensX.round()} / 300'),
+                        _settingsSlider(s.gyroSensX, 1, kMobileSensMax, (v) {
+                          s.gyroSensX = v.roundToDouble();
                           onChanged();
                         }),
                         _settingsSliderRow('陀螺仪垂直',
-                            '${s.gyroSensY.toStringAsFixed(1)}X'),
-                        _settingsSlider(s.gyroSensY, 0.2, 10.0, (v) {
-                          s.gyroSensY = v;
+                            '${s.gyroSensY.round()} / 300'),
+                        _settingsSlider(s.gyroSensY, 1, kMobileSensMax, (v) {
+                          s.gyroSensY = v.roundToDouble();
                           onChanged();
                         }),
                         const SizedBox(height: 6),
