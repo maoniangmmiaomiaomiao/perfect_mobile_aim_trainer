@@ -277,16 +277,15 @@ class _BackdropPainter extends CustomPainter {
 
 // Gameplay tuning.
 const double kRoundSeconds = 60;
-// 无畏契约手游：固定速度模式，水平灵敏度刻度 1-300（官方上限 300）。
-// 标定：手游默认 TouchNoSight 实际存储值 1.22（UI 显示 122），
-// 以「灵敏度 122 时，从屏幕中央滑到边缘（约短边 0.5 倍）转 180°」为基准：
-//   rad / logical px = pi / (0.5 * shortestSide * sens / 122)
+// 无畏契约手游：固定速度模式，灵敏度刻度 1-300，默认 100（手游默认值）。
+// 标定：水平 100 时，从屏幕中央滑到边缘（约短边 0.5 倍）转 180°：
+//   rad / logical px = pi / (0.5 * shortestSide * sens / 100)
 // 与手游社区通用的「滑到屏幕边缘刚好半周」验证法一致。
-const double kMobileSensDefault = 122.0;
+// 水平、垂直分开设置（手游两项都是 1-300 刻度）。
+const double kMobileSensDefault = 100.0;   // 手游默认 100（1.00）
+const double kMobileSensYDefault = 100.0;  // 默认垂直 100（1.00）
 const double kMobileSensMax = 300.0;
 const double kMobilePxPerTurn180 = 0.5;  // 中央→边缘的屏高比例
-// 手游陀螺仪默认 GyroNoSight 存储 0.96（UI 显示 96），96 = 1:1 自然倾斜。
-const double kMobileGyroDefault = 96.0;
 const int kMaxTargets = 3;
 const int kBardCount = 4; // BARDPILL: four small spheres on one wall
 const double kGrowTime = 0.1;
@@ -544,14 +543,15 @@ class AppSettings {
   double crosshairBorder = 0; // outline thickness (px); 0 removes it
   Color crosshairBorderColor = const Color(0xFF000000);
   double sensitivity = kMobileSensDefault; // 无畏契约手游水平灵敏度 1-300
+  double sensitivityY = kMobileSensYDefault; // 垂直灵敏度 1-300
   double fov = 50; // degrees across the screen's shortest side
   bool endlessMode = false; // 无限时间练习模式（不计排位）
 
   // Gyro aim. Sensitivity 1.0 is "natural": turning the phone 30° turns the
   // camera 30°.
   int gyroMode = kGyroOff;
-  double gyroSensX = kMobileGyroDefault;
-  double gyroSensY = kMobileGyroDefault;
+  double gyroSensX = 96.0;
+  double gyroSensY = 96.0;
   bool gyroInvertX = false;
   bool gyroInvertY = false;
 
@@ -591,22 +591,24 @@ class AppSettings {
     crosshairBorderColor =
         Color(prefs.getInt('crosshair_border_color') ?? 0xFF000000);
     sensitivity = prefs.getDouble('sensitivity') ?? kMobileSensDefault;
+    sensitivityY = prefs.getDouble('sens_y') ?? kMobileSensYDefault;
     // 旧版存档是 0.4-4.8 的通用倍率；升级到手游 1-300 刻度时按等效手感迁移一次。
     final int sensVersion = prefs.getInt('sens_scale_version') ?? 1;
     if (sensVersion < 2) {
       if (sensitivity <= 6.0) {
-        sensitivity = sensitivity * kMobileSensDefault;
+        sensitivity = sensitivity * 100.0;
       }
       sensitivity = sensitivity.clamp(1.0, kMobileSensMax);
+      sensitivityY = sensitivityY.clamp(1.0, kMobileSensMax);
     }
     fov = prefs.getDouble('fov') ?? 50;
-    gyroMode = prefs.getInt('gyro_mode') ?? kGyroOff;
-    gyroSensX = prefs.getDouble('gyro_sens_x') ?? kMobileGyroDefault * 2.0 / 2.0;
-    gyroSensY = prefs.getDouble('gyro_sens_y') ?? kMobileGyroDefault;
+    gyroMode = kGyroOff; // 不使用陀螺仪
+    gyroSensX = prefs.getDouble('gyro_sens_x') ?? 96.0;
+    gyroSensY = prefs.getDouble('gyro_sens_y') ?? 96.0;
     if (sensVersion < 2) {
-      gyroSensX = (gyroSensX <= 10.0 ? gyroSensX * kMobileGyroDefault : gyroSensX)
+      gyroSensX = (gyroSensX <= 10.0 ? gyroSensX * 96.0 : gyroSensX)
           .clamp(1.0, kMobileSensMax);
-      gyroSensY = (gyroSensY <= 10.0 ? gyroSensY * kMobileGyroDefault : gyroSensY)
+      gyroSensY = (gyroSensY <= 10.0 ? gyroSensY * 96.0 : gyroSensY)
           .clamp(1.0, kMobileSensMax);
     }
     gyroInvertX = prefs.getBool('gyro_invert_x') ?? false;
@@ -641,6 +643,7 @@ class AppSettings {
     await prefs.setInt(
         'crosshair_border_color', crosshairBorderColor.toARGB32());
     await prefs.setDouble('sensitivity', sensitivity);
+    await prefs.setDouble('sens_y', sensitivityY);
     await prefs.setInt('sens_scale_version', 2);
     await prefs.setDouble('fov', fov);
     await prefs.setInt('gyro_mode', gyroMode);
@@ -1447,6 +1450,7 @@ class GameEngine extends ChangeNotifier {
   double yaw = 0;
   double pitch = 0;
   double sensitivity = 1.0;
+  double sensitivityY = 1.0;
   double fov = 50; // degrees
 
   // Eye position. Stays at the origin for every scenario except STRAFE, which
@@ -1520,12 +1524,12 @@ class GameEngine extends ChangeNotifier {
   void look(Offset delta) {
     if (!running || paused) return;
     // 固定速度 1:1 映射：灵敏度 40 时，滑过 0.5×屏幕短边 = 180°。
-    // 竖向按手游垂直灵敏度惯例取水平 0.8 倍，避免抬枪过头。
     final double px = arena.shortestSide > 0 ? arena.shortestSide : 720.0;
     final double base = math.pi / (kMobilePxPerTurn180 * px * kMobileSensDefault);
-    final double s = base * sensitivity.clamp(1.0, kMobileSensMax);
-    yaw += delta.dx * s;
-    pitch = (pitch - delta.dy * s * 0.8).clamp(-kPitchLimit, kPitchLimit);
+    final double sx = base * sensitivity.clamp(1.0, kMobileSensMax);
+    final double sy = base * sensitivityY.clamp(1.0, kMobileSensMax);
+    yaw += delta.dx * sx;
+    pitch = (pitch - delta.dy * sy).clamp(-kPitchLimit, kPitchLimit);
     notifyListeners();
   }
 
@@ -2345,6 +2349,7 @@ class _GameScreenState extends State<GameScreen>
     _game = GameEngine(onFinished: widget.onFinished)
       ..scenario = widget.scenario
       ..sensitivity = widget.settings.sensitivity
+      ..sensitivityY = widget.settings.sensitivityY
       ..endless = widget.settings.endlessMode
       ..fov = widget.settings.fov
       ..fireXNorm = widget.settings.fireX
@@ -2373,8 +2378,8 @@ class _GameScreenState extends State<GameScreen>
         _gyro.filter.reset();
         return;
       }
-      final double gx = sx / kMobileGyroDefault;
-      final double gy = sy / kMobileGyroDefault;
+      final double gx = sx / 96.0;
+      final double gy = sy / 96.0;
       _game.turn(dYaw * gx, dPitch * gy);
     });
   }
@@ -4102,10 +4107,16 @@ class _GeneralSettingsScreen extends StatelessWidget {
                         s.sensitivity = v.roundToDouble();
                         onChanged();
                       }),
+                      _settingsSliderRow(
+                          '无畏契约手游·垂直灵敏度', '${s.sensitivityY.round()} / 300'),
+                      _settingsSlider(s.sensitivityY, 1, kMobileSensMax, (v) {
+                        s.sensitivityY = v.roundToDouble();
+                        onChanged();
+                      }),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 24),
                         child: Text(
-                          '固定速度 1:1：水平 122（手游默认值）时中央滑到屏幕边缘约转 180°，与手游「固定速度」模式一致',
+                          '固定速度 1:1（手游 1-300 刻度）：水平 100 时中央滑到屏幕边缘约转 180°；水平、垂直分开调',
                           style: _fgStyle(11, weight: FontWeight.w400, spacing: 1),
                         ),
                       ),
@@ -4120,62 +4131,6 @@ class _GeneralSettingsScreen extends StatelessWidget {
                         s.volume = v;
                         onChanged();
                       }),
-                      const SizedBox(height: 20),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 24),
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: _settingsLabel('陀螺仪'),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 24),
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: Wrap(
-                            spacing: 10,
-                            runSpacing: 10,
-                            children: [
-                              for (final (int mode, String label) in const [
-                                (kGyroOff, '关'),
-                                (kGyroAlways, '始终开启'),
-                                (kGyroWhileFiring, '仅开火时'),
-                              ])
-                                _settingsChoice(label, s.gyroMode == mode, () {
-                                  s.gyroMode = mode;
-                                  onChanged();
-                                }),
-                            ],
-                          ),
-                        ),
-                      ),
-                      if (s.gyroMode != kGyroOff) ...[
-                        const SizedBox(height: 14),
-                        _settingsSliderRow('陀螺仪水平',
-                            '${s.gyroSensX.round()} / 300'),
-                        _settingsSlider(s.gyroSensX, 1, kMobileSensMax, (v) {
-                          s.gyroSensX = v.roundToDouble();
-                          onChanged();
-                        }),
-                        _settingsSliderRow('陀螺仪垂直',
-                            '${s.gyroSensY.round()} / 300'),
-                        _settingsSlider(s.gyroSensY, 1, kMobileSensMax, (v) {
-                          s.gyroSensY = v.roundToDouble();
-                          onChanged();
-                        }),
-                        const SizedBox(height: 6),
-                        _settingsToggleRow('水平反转', s.gyroInvertX,
-                            () {
-                          s.gyroInvertX = !s.gyroInvertX;
-                          onChanged();
-                        }),
-                        const SizedBox(height: 10),
-                        _settingsToggleRow('垂直反转', s.gyroInvertY, () {
-                          s.gyroInvertY = !s.gyroInvertY;
-                          onChanged();
-                        }),
-                      ],
                       const SizedBox(height: 20),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 24),
