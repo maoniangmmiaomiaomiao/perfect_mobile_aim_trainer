@@ -278,18 +278,20 @@ class _BackdropPainter extends CustomPainter {
 // Gameplay tuning.
 const double kRoundSeconds = 60;
 // 无畏契约手游：固定速度模式，灵敏度刻度 1-300。
-// 标定：社区通用的「中心滑到屏幕边缘刚好 180°」验证法（17173/虎牙等攻略均用此
-// 方法调参）。本机玩家调好的手瓦水平灵敏度是 122，故以 122 = 半屏 180° 作为标定点：
-//   rad / logical px = pi / (0.5 * shortestSide * sens / 122)
-// 灵敏度与转视角是线性关系（fixed speed），所以任意刻度都按此比例缩放。
-// 水平/垂直分开：两项都是手游 1-300 刻度，垂直默认 100/本机玩家设 92。
+// 标定（玩家实测口径）：水平灵敏度 122 时，从屏幕中心水平向右滑到屏幕边缘
+// （0.5×屏宽）大约转 400°：
+//   deg / logical px = 400 / (0.5 * width * sens / 122)
+// 灵敏度和转视角线性（fixed speed），任意刻度按比例缩放。
+// 垂直灵敏度是水平的百分比：92 表示 92% × 水平，默认 100（100%）。
 // 社区手瓦→瞄准实验室（Aim Lab Mobile）仿射换算（B 站 BV1vfyvzRE8W 实测拟合）：
 //   aimlab = 1.88235 * 手瓦 + 3.47059（约 1.88x + 3.5）
 const double kMobileSensDefault = 122.0;   // 本机玩家游戏内水平灵敏度 122
-const double kMobileSensYDefault = 92.0;   // 本机玩家游戏内垂直灵敏度 0.92
-const double kMobileSensCalib = 122.0;     // 半屏 180° 的标定刻度
+const double kMobileSensYDefault = 100.0;  // 垂直默认 100 = 100% × 水平
+const double kMobileSensCalib = 122.0;     // 标定刻度
 const double kMobileSensMax = 300.0;
-const double kMobilePxPerTurn180 = 0.5;  // 中央→边缘的屏高比例
+const double kMobileSensYMax = 200.0;      // 垂直最多 200% × 水平
+const double kMobileCalibDeg = 400.0;      // 标定：122 时半屏 ≈ 400°
+const double kMobileCalibSpan = 0.5;       // 中心→边缘的屏宽比例
 const double kAimLabSlope = 1.88235;      // 手瓦 → 瞄准实验室 换算斜率
 const double kAimLabOffset = 3.47059;     // 手瓦 → 瞄准实验室 换算截距
 const int kMaxTargets = 3;
@@ -549,7 +551,7 @@ class AppSettings {
   double crosshairBorder = 0; // outline thickness (px); 0 removes it
   Color crosshairBorderColor = const Color(0xFF000000);
   double sensitivity = kMobileSensDefault; // 无畏契约手游水平灵敏度 1-300
-  double sensitivityY = kMobileSensYDefault; // 垂直灵敏度 1-300
+  double sensitivityY = kMobileSensYDefault; // 垂直灵敏度：水平 的百分比（100 = 100%）
   double fov = 50; // degrees across the screen's shortest side
   bool endlessMode = false; // 无限时间练习模式（不计排位）
 
@@ -605,12 +607,14 @@ class AppSettings {
         sensitivity = sensitivity * 100.0;
       }
       sensitivity = sensitivity.clamp(1.0, kMobileSensMax);
-      sensitivityY = sensitivityY.clamp(1.0, kMobileSensMax);
+      sensitivityY = sensitivityY.clamp(1.0, kMobileSensYMax);
     } else if (sensVersion < 3) {
       // v2 默认值是 100/100；v3 按本机玩家游戏内设置改成 122/92，未改动过的默认值随之迁移。
       if (sensitivity == 100.0) sensitivity = kMobileSensDefault;
       if (sensitivityY == 100.0) sensitivityY = kMobileSensYDefault;
     }
+    // v4：垂直语义确认为「水平的百分比」，默认 100%；旧存档存的 92 正好就是 92%，无需换算。
+    sensitivityY = sensitivityY.clamp(1.0, kMobileSensYMax);
     fov = prefs.getDouble('fov') ?? 50;
     gyroMode = kGyroOff; // 不使用陀螺仪
     gyroSensX = prefs.getDouble('gyro_sens_x') ?? 96.0;
@@ -654,7 +658,7 @@ class AppSettings {
         'crosshair_border_color', crosshairBorderColor.toARGB32());
     await prefs.setDouble('sensitivity', sensitivity);
     await prefs.setDouble('sens_y', sensitivityY);
-    await prefs.setInt('sens_scale_version', 3);
+    await prefs.setInt('sens_scale_version', 4);
     await prefs.setDouble('fov', fov);
     await prefs.setInt('gyro_mode', gyroMode);
     await prefs.setDouble('gyro_sens_x', gyroSensX);
@@ -1533,11 +1537,14 @@ class GameEngine extends ChangeNotifier {
 
   void look(Offset delta) {
     if (!running || paused) return;
-    // 固定速度 1:1 映射：灵敏度 122（标定值）时，滑过 0.5×屏幕短边 = 180°。
-    final double px = arena.shortestSide > 0 ? arena.shortestSide : 720.0;
-    final double base = math.pi / (kMobilePxPerTurn180 * px * kMobileSensCalib);
-    final double sx = base * sensitivity.clamp(1.0, kMobileSensMax);
-    final double sy = base * sensitivityY.clamp(1.0, kMobileSensMax);
+    // 固定速度 1:1：水平 122 时，从中心滑到屏幕右缘（0.5×屏宽）≈ 400°。
+    final double px = arena.width > 0 ? arena.width : 1280.0;
+    final double radPerPxAtCalib =
+        kMobileCalibDeg * math.pi / 180.0 /
+            (kMobileCalibSpan * px * kMobileSensCalib);
+    final double sx = radPerPxAtCalib * sensitivity.clamp(1.0, kMobileSensMax);
+    // 垂直灵敏度是水平的百分比（92 = 92% × 水平）。
+    final double sy = sx * (sensitivityY.clamp(1.0, kMobileSensYMax) / 100.0);
     yaw += delta.dx * sx;
     pitch = (pitch - delta.dy * sy).clamp(-kPitchLimit, kPitchLimit);
     notifyListeners();
@@ -4118,15 +4125,17 @@ class _GeneralSettingsScreen extends StatelessWidget {
                         onChanged();
                       }),
                       _settingsSliderRow(
-                          '无畏契约手游·垂直灵敏度', '${s.sensitivityY.round()} / 300'),
-                      _settingsSlider(s.sensitivityY, 1, kMobileSensMax, (v) {
+                          '无畏契约手游·垂直灵敏度（占水平 %）',
+                          '${s.sensitivityY.round()}%'),
+                      _settingsSlider(s.sensitivityY, 1, kMobileSensYMax, (v) {
                         s.sensitivityY = v.roundToDouble();
                         onChanged();
                       }),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 24),
                         child: Text(
-                          '固定速度 1:1（手游 1-300 刻度）：按 122 标定——水平 122 时中央滑到屏幕边缘约转 180°；水平、垂直分开调。'
+                          '固定速度 1:1（手游 1-300 刻度）：水平 122 时，从屏幕中心向右滑到边缘约转 400°。'
+                          '\n垂直灵敏度按水平的百分比算：100 = 与水平相同，92 = 水平的 92%。'
                           '\n社区换算（B 站 BV1vfyvzRE8W）：等效瞄准实验室 ≈ ${(kAimLabSlope * s.sensitivity + kAimLabOffset).round()}'
                           '（公式 1.88 × 手瓦 + 3.5）',
                           style: _fgStyle(11, weight: FontWeight.w400, spacing: 1),
