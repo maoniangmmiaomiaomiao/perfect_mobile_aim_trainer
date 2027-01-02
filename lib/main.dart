@@ -277,15 +277,21 @@ class _BackdropPainter extends CustomPainter {
 
 // Gameplay tuning.
 const double kRoundSeconds = 60;
-// 无畏契约手游：固定速度模式，灵敏度刻度 1-300，默认 100（手游默认值）。
-// 标定：水平 100 时，从屏幕中央滑到边缘（约短边 0.5 倍）转 180°：
-//   rad / logical px = pi / (0.5 * shortestSide * sens / 100)
-// 与手游社区通用的「滑到屏幕边缘刚好半周」验证法一致。
-// 水平、垂直分开设置（手游两项都是 1-300 刻度）。
-const double kMobileSensDefault = 100.0;   // 手游默认 100（1.00）
-const double kMobileSensYDefault = 100.0;  // 默认垂直 100（1.00）
+// 无畏契约手游：固定速度模式，灵敏度刻度 1-300。
+// 标定：社区通用的「中心滑到屏幕边缘刚好 180°」验证法（17173/虎牙等攻略均用此
+// 方法调参）。本机玩家调好的手瓦水平灵敏度是 122，故以 122 = 半屏 180° 作为标定点：
+//   rad / logical px = pi / (0.5 * shortestSide * sens / 122)
+// 灵敏度与转视角是线性关系（fixed speed），所以任意刻度都按此比例缩放。
+// 水平/垂直分开：两项都是手游 1-300 刻度，垂直默认 100/本机玩家设 92。
+// 社区手瓦→瞄准实验室（Aim Lab Mobile）仿射换算（B 站 BV1vfyvzRE8W 实测拟合）：
+//   aimlab = 1.88235 * 手瓦 + 3.47059（约 1.88x + 3.5）
+const double kMobileSensDefault = 122.0;   // 本机玩家游戏内水平灵敏度 122
+const double kMobileSensYDefault = 92.0;   // 本机玩家游戏内垂直灵敏度 0.92
+const double kMobileSensCalib = 122.0;     // 半屏 180° 的标定刻度
 const double kMobileSensMax = 300.0;
 const double kMobilePxPerTurn180 = 0.5;  // 中央→边缘的屏高比例
+const double kAimLabSlope = 1.88235;      // 手瓦 → 瞄准实验室 换算斜率
+const double kAimLabOffset = 3.47059;     // 手瓦 → 瞄准实验室 换算截距
 const int kMaxTargets = 3;
 const int kBardCount = 4; // BARDPILL: four small spheres on one wall
 const double kGrowTime = 0.1;
@@ -600,6 +606,10 @@ class AppSettings {
       }
       sensitivity = sensitivity.clamp(1.0, kMobileSensMax);
       sensitivityY = sensitivityY.clamp(1.0, kMobileSensMax);
+    } else if (sensVersion < 3) {
+      // v2 默认值是 100/100；v3 按本机玩家游戏内设置改成 122/92，未改动过的默认值随之迁移。
+      if (sensitivity == 100.0) sensitivity = kMobileSensDefault;
+      if (sensitivityY == 100.0) sensitivityY = kMobileSensYDefault;
     }
     fov = prefs.getDouble('fov') ?? 50;
     gyroMode = kGyroOff; // 不使用陀螺仪
@@ -644,7 +654,7 @@ class AppSettings {
         'crosshair_border_color', crosshairBorderColor.toARGB32());
     await prefs.setDouble('sensitivity', sensitivity);
     await prefs.setDouble('sens_y', sensitivityY);
-    await prefs.setInt('sens_scale_version', 2);
+    await prefs.setInt('sens_scale_version', 3);
     await prefs.setDouble('fov', fov);
     await prefs.setInt('gyro_mode', gyroMode);
     await prefs.setDouble('gyro_sens_x', gyroSensX);
@@ -1523,9 +1533,9 @@ class GameEngine extends ChangeNotifier {
 
   void look(Offset delta) {
     if (!running || paused) return;
-    // 固定速度 1:1 映射：灵敏度 40 时，滑过 0.5×屏幕短边 = 180°。
+    // 固定速度 1:1 映射：灵敏度 122（标定值）时，滑过 0.5×屏幕短边 = 180°。
     final double px = arena.shortestSide > 0 ? arena.shortestSide : 720.0;
-    final double base = math.pi / (kMobilePxPerTurn180 * px * kMobileSensDefault);
+    final double base = math.pi / (kMobilePxPerTurn180 * px * kMobileSensCalib);
     final double sx = base * sensitivity.clamp(1.0, kMobileSensMax);
     final double sy = base * sensitivityY.clamp(1.0, kMobileSensMax);
     yaw += delta.dx * sx;
@@ -4116,7 +4126,9 @@ class _GeneralSettingsScreen extends StatelessWidget {
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 24),
                         child: Text(
-                          '固定速度 1:1（手游 1-300 刻度）：水平 100 时中央滑到屏幕边缘约转 180°；水平、垂直分开调',
+                          '固定速度 1:1（手游 1-300 刻度）：按 122 标定——水平 122 时中央滑到屏幕边缘约转 180°；水平、垂直分开调。'
+                          '\n社区换算（B 站 BV1vfyvzRE8W）：等效瞄准实验室 ≈ ${(kAimLabSlope * s.sensitivity + kAimLabOffset).round()}'
+                          '（公式 1.88 × 手瓦 + 3.5）',
                           style: _fgStyle(11, weight: FontWeight.w400, spacing: 1),
                         ),
                       ),
